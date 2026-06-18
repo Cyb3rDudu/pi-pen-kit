@@ -349,7 +349,7 @@ export default async function piMetasploitExtension(pi: ExtensionAPI) {
     name: "msf_run_exploit",
     label: "Metasploit: run exploit",
     description:
-      "Run an exploit module. Returns job_id and uuid. Use msf_module_results to check the outcome. For synchronous execution with output, use msf_console_run instead.",
+      "Run an exploit module. Returns job_id and uuid. Use msf_module_results to check the outcome.",
     parameters: Type.Object({
       module_name: Type.String({ description: "Exploit module path (e.g. 'windows/smb/ms17_010_psexec')" }),
       options: Type.Record(Type.String(), Type.String(), { description: "Module options as string key-value pairs (e.g. { RHOSTS: '10.10.10.5', LHOST: '10.10.14.5', LPORT: '4444' })" }),
