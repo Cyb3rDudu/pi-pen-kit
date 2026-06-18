@@ -2,7 +2,7 @@
 
 Sliver C2 operator client as a [Pi](https://pi.dev/) extension.
 
-Connects the Pi coding agent to a [Sliver](https://sliver.sh/) C2 server through the [`sliver-script`](../sliver-script/) gRPC client, using your existing operator `.cfg`. The agent gets 36 native tools spanning the full operator surface — discovery, implant interaction, listeners, builds, beacon management, loot, and a live event stream for session/beacon notifications.
+Connects the Pi coding agent to a [Sliver](https://sliver.sh/) C2 server through the [`sliver-script`](../sliver-script/) gRPC client, using your existing operator `.cfg`. The agent gets 46 native tools spanning the full operator surface — discovery, implant interaction, Windows post-exploitation, listeners, builds, beacon management, loot, and a live event stream for session/beacon notifications.
 
 ## Tools
 
@@ -46,6 +46,22 @@ Connects the Pi coding agent to a [Sliver](https://sliver.sh/) C2 server through
 | `sliver_netstat` | Active connections |
 | `sliver_terminate` | Kill a process by PID |
 | `sliver_screenshot` | Capture screen (returns image + saves PNG) |
+
+### Windows post-exploitation
+All of these operate on a session or beacon target and wrap Sliver `BaseCommands`. Most are Windows-only at the implant level (Sliver returns an error on Linux).
+
+| Tool | Purpose |
+|---|---|
+| `sliver_process_dump` | Dump a process's memory (e.g. lsass.exe) to a `.dmp` for offline cred extraction |
+| `sliver_execute_assembly` | Run a .NET assembly in-memory (Rubeus, Seatbelt, SharpHound) — bytes uploaded from operator box |
+| `sliver_impersonate` | Steal a token and run as another user (needs SeImpersonate/creds) |
+| `sliver_rev_to_self` | Revert token after `sliver_impersonate` |
+| `sliver_run_as` | Spawn a process as another user (CreateProcessWithLogonW) |
+| `sliver_inject_shellcode` | Inject raw shellcode into a process (pid=0 = self); Sliver encoder optional |
+| `sliver_sideload` | Reflectively load a DLL into a sacrificial process and call an export |
+| `sliver_spawn_dll` | Spawn a DLL as a new process and invoke its entry point |
+| `sliver_msf` | Generate + run an MSF payload on the implant host (Sliver→MSF bridge) |
+| `sliver_msf_remote` | Inject an MSF payload into a remote process by PID |
 
 ### Jobs & listeners
 | Tool | Purpose |
