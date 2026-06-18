@@ -332,6 +332,27 @@ export default async function piSliverExtension(pi: ExtensionAPI) {
   });
 
   pi.registerTool({
+    name: "sliver_beacon_kill",
+    label: "Sliver: kill beacon",
+    description:
+      "Remove (kill) a beacon by its UUID. The server-side beacon record is deleted; " +
+      "if the implant checks in again it will re-register as a new beacon. " +
+      "Use `sliver_beacons` to list beacon IDs first.",
+    parameters: Type.Object({
+      beacon_id: Type.String({ description: "Beacon UUID to remove (see sliver_beacons)" }),
+    }),
+    async execute(_id, p) {
+      try {
+        const c = await getClient();
+        await c.rmBeacon(p.beacon_id);
+        return jsonResult({ killed: true, beacon_id: p.beacon_id });
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
+  pi.registerTool({
     name: "sliver_operators",
     label: "Sliver: operators",
     description: "List operators registered on the Sliver server and whether they are online.",
