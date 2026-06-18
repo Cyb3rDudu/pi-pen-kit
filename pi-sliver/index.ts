@@ -23,6 +23,8 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "n
 import {
   ParseConfigFile,
   SliverClient,
+  clientpb,
+  commonpb,
   type SliverClientConfig,
   type InteractiveBeacon,
   type InteractiveSession,
@@ -351,6 +353,197 @@ export default async function piSliverExtension(pi: ExtensionAPI) {
       }
     },
   });
+
+  // ---- Loot ---------------------------------------------------------------
+
+  pi.registerTool({
+    name: "sliver_loot_list",
+    label: "Sliver: list loot",
+    description:
+      "List all loot items stored on the Sliver server. Loot is the built-in credential/file store " +
+      "for exfiltrated data (creds, files, notes) collected during engagements.",
+    parameters: Type.Object({}),
+    async execute() {
+      try {
+        const c = await getClient();
+        const loot = (await c.lootAll()) ?? [];
+        // Strip heavy File.Data from the listing; use sliver_loot_content to fetch it.
+        return jsonResult(
+          loot.map((l: any) => ({
+            id: l.ID,
+            name: l.Name,
+            file_type: l.FileType,
+            origin_host_uuid: l.OriginHostUUID,
+            size: l.Size,
+            has_content: !!l.File,
+            filename: l.File?.Name,
+          })),
+        );
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "sliver_loot_add",
+    label: "Sliver: add loot",
+    description:
+      "Store a loot item on the Sliver server. Provide either `local_path` (file contents uploaded from the operator box) " +
+        "or `text` (inline string). `file_type` controls how the server treats the data.",
+    parameters: Type.Object({
+      name: Type.String({ description: "Human-readable loot name (e.g. 'helix /etc/shadow')" }),
+      file_type: Type.Union([Type.Literal("text"), Type.Literal("binary")], {
+        description: "text = UTF-8 string content, binary = raw bytes",
+      }),
+      local_path: Type.Optional(
+        Type.String({ description: "Path to a local file whose bytes become the loot content" }),
+      ),
+      text: Type.Optional(
+        Type.String({ description: "Inline text content (used if local_path is not set). For file_type=text." }),
+      ),
+      origin_host_uuid: Type.Optional(
+        Type.String({ description: "Optional host UUID to attribute the loot to (see sliver_sessions/beacons)" }),
+      ),
+    }),
+    async execute(_id, p) {
+      try {
+        if (!p.local_path && p.text === undefined) {
+          throw new Error("sliver_loot_add: provide either local_path or text");
+        }
+        let data: Buffer;
+        let filename: string;
+        if (p.local_path) {
+          data = readFileSync(p.local_path);
+          filename = basename(p.local_path);
+        } else {
+          data = Buffer.from(p.text!, "utf8");
+          filename = p.name;
+        }
+        const loot = {
+          Name: p.name,
+          FileType: p.file_type === "text" ? clientpb.FileType.TEXT : clientpb.FileType.BINARY,
+          OriginHostUUID: p.origin_host_uuid ?? "",
+          File: { Name: filename, Data: data } as commonpb.File,
+        };
+        const c = await getClient();
+        return jsonResult(await c.lootAdd(loot as any));
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "sliver_loot_content",
+    label: "Sliver: loot content",
+    description:
+      "Fetch the stored content of a loot item by ID. For text loot returns the decoded UTF-8 string; " +
+        "for binary loot returns base64 + saves a copy to the pi-sliver download dir.",
+    parameters: Type.Object({
+      loot_id: Type.String({ description: "Loot ID (see sliver_loot_list)" }),
+    }),
+    async execute(_id, p) {
+      try {
+        const c = await getClient();
+        const res: any = await c.lootContent(p.loot_id);
+        const loot = res?.Loot ?? res;
+        const file = loot?.File;
+        const ft: number = loot?.FileType;
+        const buf = toBuffer(file?.Data);
+        if (ft === clientpb.FileType.TEXT) {
+          return jsonResult({ id: loot?.ID, name: loot?.Name, text: buf.toString("utf8"), size: buf.length });
+        }
+        // binary: save + return base64
+        let saved: string | undefined;
+        if (buf.length > 0) {
+          const dir = ensureDownloadDir();
+          saved = join(dir, `loot-${loot?.ID ?? Date.now()}-${file?.Name ?? "bin"}`);
+          writeFileSync(saved, buf);
+        }
+        return jsonResult({
+          id: loot?.ID,
+          name: loot?.Name,
+          file_type: "binary",
+          filename: file?.Name,
+          size: buf.length,
+          base64: buf.toString("base64"),
+          local_path: saved,
+        });
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "sliver_loot_remove",
+    label: "Sliver: remove loot",
+    description: "Permanently delete a loot item from the Sliver server by ID.",
+    parameters: Type.Object({
+      loot_id: Type.String({ description: "Loot ID to remove (see sliver_loot_list)" }),
+    }),
+    async execute(_id, p) {
+      try {
+        const c = await getClient();
+        await c.lootRemove(p.loot_id);
+        return jsonResult({ removed: true, loot_id: p.loot_id });
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "sliver_loot_update",
+    label: "Sliver: update loot",
+    description:
+      "Update an existing loot item's metadata/content on the Sliver server. Like sliver_loot_add but " +
+        "requires a loot ID and re-submits the full object.",
+    parameters: Type.Object({
+      loot_id: Type.String({ description: "Loot ID to update (see sliver_loot_list)" }),
+      name: Type.Optional(Type.String({ description: "New human-readable name" })),
+      file_type: Type.Optional(
+        Type.Union([Type.Literal("text"), Type.Literal("binary")], { description: "text or binary" }),
+      ),
+      local_path: Type.Optional(Type.String({ description: "Path to local file with new content" })),
+      text: Type.Optional(Type.String({ description: "New inline text content" })),
+      origin_host_uuid: Type.Optional(Type.String({ description: "New host UUID to attribute to" })),
+    }),
+    async execute(_id, p) {
+      try {
+        const c = await getClient();
+        // Fetch current to preserve unchanged fields
+        const current: any = await c.lootContent(p.loot_id);
+        const base = current?.Loot ?? current ?? {};
+        let data: Buffer | undefined;
+        let filename: string | undefined;
+        if (p.local_path) {
+          data = readFileSync(p.local_path);
+          filename = basename(p.local_path);
+        } else if (p.text !== undefined) {
+          data = Buffer.from(p.text, "utf8");
+          filename = p.name ?? base?.Name ?? "loot";
+        }
+        const loot = {
+          ID: p.loot_id,
+          Name: p.name ?? base?.Name ?? "",
+          FileType:
+            p.file_type === "text"
+              ? clientpb.FileType.TEXT
+              : p.file_type === "binary"
+                ? clientpb.FileType.BINARY
+                : (base?.FileType ?? clientpb.FileType.BINARY),
+          OriginHostUUID: p.origin_host_uuid ?? base?.OriginHostUUID ?? "",
+          File: data ? ({ Name: filename, Data: data } as commonpb.File) : base?.File,
+        };
+        return jsonResult(await c.lootUpdate(loot as any));
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
 
   pi.registerTool({
     name: "sliver_operators",

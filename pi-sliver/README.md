@@ -2,7 +2,7 @@
 
 Sliver C2 operator client as a [Pi](https://pi.dev/) extension.
 
-Connects the Pi coding agent to a [Sliver](https://sliver.sh/) C2 server through the [`sliver-script`](../sliver-script/) gRPC client, using your existing operator `.cfg`. The agent gets 25 native tools spanning the full operator surface — plus a live event stream for session/beacon notifications.
+Connects the Pi coding agent to a [Sliver](https://sliver.sh/) C2 server through the [`sliver-script`](../sliver-script/) gRPC client, using your existing operator `.cfg`. The agent gets 36 native tools spanning the full operator surface — discovery, implant interaction, listeners, builds, beacon management, loot, and a live event stream for session/beacon notifications.
 
 ## Tools
 
@@ -14,6 +14,20 @@ Connects the Pi coding agent to a [Sliver](https://sliver.sh/) C2 server through
 | `sliver_operators` | List connected operators |
 | `sliver_sessions` | List active interactive sessions |
 | `sliver_beacons` | List asynchronous beacon implants |
+
+### Beacon management
+| Tool | Purpose |
+|---|---|
+| `sliver_beacon_kill` | Remove a beacon by UUID (server-side record deleted; re-check-in creates a new beacon) |
+
+### Loot
+| Tool | Purpose |
+|---|---|
+| `sliver_loot_list` | List loot items stored on the server (content stripped; use `sliver_loot_content`) |
+| `sliver_loot_add` | Store a loot item from a local file or inline text (`file_type: text`/`binary`) |
+| `sliver_loot_content` | Fetch loot content by ID — text → UTF-8 string, binary → base64 + saved to download dir |
+| `sliver_loot_update` | Update an existing loot item's metadata/content |
+| `sliver_loot_remove` | Permanently delete a loot item by ID |
 
 ### Implant interaction
 | Tool | Purpose |
