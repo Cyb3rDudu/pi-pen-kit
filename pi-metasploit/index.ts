@@ -75,6 +75,14 @@ function errorResult(e: unknown) {
   return { content: [{ type: "text" as const, text: `error: ${msg}` }], details: { error: msg } };
 }
 
+function stringOptions(description: string) {
+  return Type.Record(Type.String(), Type.String(), { description });
+}
+
+function optionalStringOptions(description: string) {
+  return Type.Optional(Type.Record(Type.String(), Type.String(), { description, default: {} }));
+}
+
 /** Convert session list to a more readable summary. */
 function summarizeSessions(sessions: Record<string, SessionInfo>) {
   return Object.entries(sessions).map(([id, s]) => ({
@@ -352,7 +360,7 @@ export default async function piMetasploitExtension(pi: ExtensionAPI) {
       "Run an exploit module. Returns job_id and uuid. Use msf_module_results to check the outcome.",
     parameters: Type.Object({
       module_name: Type.String({ description: "Exploit module path (e.g. 'windows/smb/ms17_010_psexec')" }),
-      options: Type.Record(Type.String(), Type.String(), { description: "Module options as string key-value pairs (e.g. { RHOSTS: '10.10.10.5', LHOST: '10.10.14.5', LPORT: '4444' })" }),
+      options: stringOptions("Module options as string key-value pairs (e.g. { RHOSTS: '10.10.10.5', LHOST: '10.10.14.5', LPORT: '4444' })"),
       payload: Type.Optional(Type.String({ description: "Payload name (e.g. 'windows/meterpreter/reverse_tcp')" })),
     }),
     async execute(_id, p) {
@@ -374,7 +382,7 @@ export default async function piMetasploitExtension(pi: ExtensionAPI) {
     description: "Run an auxiliary module (scanner, fuzzer, admin tool). Returns job_id and uuid.",
     parameters: Type.Object({
       module_name: Type.String({ description: "Auxiliary module path" }),
-      options: Type.Record(Type.String(), Type.String(), { description: "Module options as string key-value pairs" }),
+      options: stringOptions("Module options as string key-value pairs"),
     }),
     async execute(_id, p) {
       try {
@@ -394,7 +402,7 @@ export default async function piMetasploitExtension(pi: ExtensionAPI) {
     parameters: Type.Object({
       module_name: Type.String({ description: "Post module path" }),
       session_id: Type.Number({ description: "Target session ID" }),
-      options: Type.Optional(Type.Record(Type.String(), Type.String(), { description: "Additional module options as string key-value pairs", default: {} })),
+      options: optionalStringOptions("Additional module options as string key-value pairs"),
     }),
     async execute(_id, p) {
       try {
@@ -418,7 +426,7 @@ export default async function piMetasploitExtension(pi: ExtensionAPI) {
         [Type.Literal("exploit"), Type.Literal("auxiliary")],
         { description: "Module type", default: "exploit" },
       ),
-      options: Type.Record(Type.String(), Type.String(), { description: "Module options as string key-value pairs (must include RHOSTS)" }),
+      options: stringOptions("Module options as string key-value pairs (must include RHOSTS)"),
     }),
     async execute(_id, p) {
       try {
@@ -566,7 +574,7 @@ export default async function piMetasploitExtension(pi: ExtensionAPI) {
     parameters: Type.Object({
       module_name: Type.String({ description: "Post module path (e.g. 'windows/gather/hashdump')" }),
       session_id: Type.Number({ description: "Target session ID" }),
-      options: Type.Optional(Type.Record(Type.String(), Type.String(), { description: "Additional options as string key-value pairs", default: {} })),
+      options: optionalStringOptions("Additional options as string key-value pairs"),
     }),
     async execute(_id, p) {
       try {
@@ -681,7 +689,7 @@ export default async function piMetasploitExtension(pi: ExtensionAPI) {
       payload: Type.String({ description: "Payload type (e.g. 'windows/meterpreter/reverse_tcp')" }),
       lhost: Type.String({ description: "Listener bind address" }),
       lport: Type.Number({ description: "Listener port", minimum: 1, maximum: 65535 }),
-      options: Type.Optional(Type.Record(Type.String(), Type.String(), { description: "Additional payload options as string key-value pairs", default: {} })),
+      options: optionalStringOptions("Additional payload options as string key-value pairs"),
     }),
     async execute(_id, p) {
       try {
@@ -715,7 +723,7 @@ export default async function piMetasploitExtension(pi: ExtensionAPI) {
       payload_type: Type.String({ description: "Payload (e.g. 'windows/meterpreter/reverse_tcp')" }),
       format: Type.String({ description: "Output format: elf, exe, raw, python, bash, powershell, etc." }),
       filename: Type.Optional(Type.String({ description: "Output filename (default: payload.<format>)" })),
-      options: Type.Record(Type.String(), Type.String(), { description: "Payload options as string key-value pairs (LHOST, LPORT, etc.)" }),
+      options: stringOptions("Payload options as string key-value pairs (LHOST, LPORT, etc.)"),
     }),
     async execute(_id, p) {
       try {
