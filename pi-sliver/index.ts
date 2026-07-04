@@ -185,6 +185,12 @@ function ensureDownloadDir(): string {
   return DOWNLOAD_DIR;
 }
 
+function saveDownload(filename: string, data: Buffer): string {
+  const path = join(ensureDownloadDir(), filename);
+  writeFileSync(path, data);
+  return path;
+}
+
 export function toBuffer(v: unknown): Buffer {
   if (!v) return Buffer.alloc(0);
   if (Buffer.isBuffer(v)) return v;
@@ -457,9 +463,7 @@ export default async function piSliverExtension(pi: ExtensionAPI) {
         // binary: save + return base64
         let saved: string | undefined;
         if (buf.length > 0) {
-          const dir = ensureDownloadDir();
-          saved = join(dir, `loot-${loot?.ID ?? Date.now()}-${file?.Name ?? "bin"}`);
-          writeFileSync(saved, buf);
+          saved = saveDownload(`loot-${loot?.ID ?? Date.now()}-${file?.Name ?? "bin"}`, buf);
         }
         return jsonResult({
           id: loot?.ID,
@@ -717,9 +721,7 @@ export default async function piSliverExtension(pi: ExtensionAPI) {
       try {
         const t = await getTarget(p);
         const buf = await t.download(p.remote_path);
-        const dir = ensureDownloadDir();
-        const local = join(dir, p.local_name ?? basename(p.remote_path));
-        writeFileSync(local, buf);
+        const local = saveDownload(p.local_name ?? basename(p.remote_path), buf);
         return jsonResult({ local_path: local, bytes: buf.length });
       } catch (e) {
         return errorResult(e);
@@ -825,9 +827,7 @@ export default async function piSliverExtension(pi: ExtensionAPI) {
         const t = await getTarget(p);
         const shot: any = await t.screenshot();
         const buf = toBuffer(shot?.Data);
-        const dir = ensureDownloadDir();
-        const path = join(dir, `screenshot-${Date.now()}.png`);
-        writeFileSync(path, buf);
+        const path = saveDownload(`screenshot-${Date.now()}.png`, buf);
         return {
           content: [
             { type: "image", data: buf.toString("base64"), mimeType: "image/png" },
@@ -860,9 +860,7 @@ export default async function piSliverExtension(pi: ExtensionAPI) {
         const t = await getTarget(p);
         const res: any = await t.processDump(p.pid);
         const buf = toBuffer(res?.Data);
-        const dir = ensureDownloadDir();
-        const path = join(dir, `procdump-${p.pid}-${Date.now()}.dmp`);
-        writeFileSync(path, buf);
+        const path = saveDownload(`procdump-${p.pid}-${Date.now()}.dmp`, buf);
         return jsonResult({ local_path: path, bytes: buf.length, pid: p.pid });
       } catch (e) {
         return errorResult(e);
@@ -1264,9 +1262,7 @@ export default async function piSliverExtension(pi: ExtensionAPI) {
         const file: any = await c.regenerate(p.name);
         const buf = toBuffer(file?.Data);
         const name = file?.Name ?? p.name;
-        const dir = ensureDownloadDir();
-        const path = join(dir, name);
-        writeFileSync(path, buf);
+        const path = saveDownload(name, buf);
         return jsonResult({ local_path: path, bytes: buf.length, name });
       } catch (e) {
         return errorResult(e);
@@ -1401,9 +1397,7 @@ export default async function piSliverExtension(pi: ExtensionAPI) {
         const file: any = await c.generate(config, 600);
         const buf = toBuffer(file?.Data);
         const name = file?.Name ?? p.name;
-        const dir = ensureDownloadDir();
-        const local = join(dir, name);
-        writeFileSync(local, buf);
+        const local = saveDownload(name, buf);
         return jsonResult({ local_path: local, bytes: buf.length, name });
       } catch (e) {
         return errorResult(e);
