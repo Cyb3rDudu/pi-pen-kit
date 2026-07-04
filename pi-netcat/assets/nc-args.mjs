@@ -1,3 +1,16 @@
+/**
+ * Parse a subset of netcat listener-mode arguments.
+ * Supports common forms emitted by LLM agents:
+ *   nc -lvnp 4444
+ *   nc -lnvp 4444
+ *   nc -l -p 4444
+ *   nc -l -s 0.0.0.0 -p 4444
+ *   nc -lvn 0.0.0.0 4444
+ *   nc -k -lvnp 4444
+ *
+ * Deliberately rejects client-mode and file-transfer invocations.
+ */
+
 export function parseNcArgs(argv) {
   let listen = false;
   let verbose = false;
@@ -38,14 +51,32 @@ export function parseNcArgs(argv) {
         else if (flag === "n") continue;
         else if (flag === "k") keepOpen = true;
         else if (flag === "p") {
+          // Inline value: everything after 'p' in the flag string, e.g. -p4444
           const inline = flags.slice(j + 1);
-          port = Number(inline || readValue(i, "p"));
-          if (!inline) i++;
+          if (inline.length > 0) {
+            port = Number(inline);
+          } else {
+            // No inline value — the port should be the next argv element.
+            // e.g. "-lvnp 4444" → "4444" is at argv[i+1]
+            // We consume it from the next positional by looking ahead.
+            if (i + 1 < argv.length && !argv[i + 1].startsWith("-")) {
+              port = Number(argv[i + 1]);
+              i++; // consume the port arg
+            } else {
+              throw new Error(`missing port for -p`);
+            }
+          }
           break;
         } else if (flag === "s") {
+          // Inline value: everything after 's' in the flag string, e.g. -s0.0.0.0
           const inline = flags.slice(j + 1);
-          host = inline || readValue(i, "s");
-          if (!inline) i++;
+          if (inline.length > 0) {
+            host = inline;
+          } else {
+            // Fallback: next positional arg
+            host = readValue(i, "s");
+            i++;
+          }
           break;
         } else {
           throw new Error(`unsupported nc flag: -${flag}`);
@@ -56,6 +87,7 @@ export function parseNcArgs(argv) {
     positional.push(arg);
   }
 
+  // Resolve positional host/port (e.g. "nc -lvn 0.0.0.0 4444")
   if (positional.length === 1 && port === undefined) {
     port = Number(positional[0]);
   } else if (positional.length >= 2 && port === undefined) {

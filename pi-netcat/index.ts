@@ -22,6 +22,7 @@ const DEFAULT_BASE_DIR = join(tmpdir(), "pi-netcat");
 const DEFAULT_SOCKET = join(DEFAULT_BASE_DIR, "pi-netcat.sock");
 const SOCKET_PATH = process.env.PI_NETCAT_SOCKET?.trim() || DEFAULT_SOCKET;
 const DAEMON_PATH = join(dirname(fileURLToPath(import.meta.url)), "assets", "pi-nc-daemon.mjs");
+const EVENT_POLL_INTERVAL_MS = 2000;
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -143,14 +144,83 @@ async function daemonRequest<T = unknown>(action: string, params: Record<string,
   });
 }
 
+// ---------------------------------------------------------------------------
+// Event poller — lightweight loop that pushes notifications to the Pi UI
+// ---------------------------------------------------------------------------
+
+type EventPoller = { stop: () => void };
+
+function startEventPoller(
+  ctx: { ui: { notify: (msg: string, level: string) => void } },
+  initialCursor = 0,
+): EventPoller {
+  let cursor = initialCursor;
+  let running = true;
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  async function tick() {
+    if (!running) return;
+    try {
+      const res = await daemonRequest<{ events: Array<{ cursor: number; type: string; remote?: string; session_id?: string; host?: string; port?: number }>; cursor: number }>("events", { since: cursor });
+      cursor = res.cursor;
+      for (const evt of res.events) {
+        if (evt.type === "session_connected") {
+          ctx.ui.notify(
+            `[netcat] reverse shell connected: ${evt.remote ?? "unknown"} (session ${evt.session_id})`,
+            "info",
+          );
+        } else if (evt.type === "session_closed") {
+          ctx.ui.notify(
+            `[netcat] session closed: ${evt.session_id} (${evt.remote ?? "unknown"})`,
+            "warning",
+          );
+        }
+      }
+    } catch {
+      // Daemon may be restarting; poll loop will retry.
+    }
+  }
+
+  timer = setInterval(tick, EVENT_POLL_INTERVAL_MS);
+  // Fire once immediately to pick up any events since startup.
+  tick();
+
+  return {
+    stop: () => {
+      running = false;
+      if (timer) clearInterval(timer);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Extension entry point
+// ---------------------------------------------------------------------------
+
 export default async function piNetcatExtension(pi: ExtensionAPI) {
   if (DISABLED) return;
+
+  let poller: EventPoller | null = null;
 
   pi.on("session_start", async (_event, ctx) => {
     if (ctx.hasUI) {
       ctx.ui.notify(`[netcat] shim dir: ${shimDir()}`, "info");
     }
-    ensureDaemon().catch(() => {});
+    ensureDaemon()
+      .then(async () => {
+        if (!ctx.hasUI) return;
+        const info = await daemonRequest<{ event_cursor?: number }>("info").catch(() => ({ event_cursor: 0 }));
+        poller?.stop();
+        poller = startEventPoller(ctx, info.event_cursor ?? 0);
+      })
+      .catch(() => {});
+  });
+
+  pi.on("session_shutdown", async (_event, _ctx) => {
+    if (poller) {
+      poller.stop();
+      poller = null;
+    }
   });
 
   pi.registerTool({
@@ -206,9 +276,25 @@ export default async function piNetcatExtension(pi: ExtensionAPI) {
   });
 
   pi.registerTool({
+    name: "nc_listener_stop",
+    label: "Netcat: stop listener",
+    description: "Stop a controlled listener and close any active sessions on it.",
+    parameters: Type.Object({
+      listener_id: Type.String({ description: "Listener ID from nc_listeners" }),
+    }),
+    async execute(_id, p) {
+      try {
+        return jsonResult(await daemonRequest("listener_stop", { listener_id: p.listener_id }));
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
+  pi.registerTool({
     name: "nc_sessions",
     label: "Netcat: sessions",
-    description: "List connected reverse-shell sessions.",
+    description: "List connected reverse-shell sessions (open and recently closed).",
     parameters: Type.Object({}),
     async execute() {
       try {
@@ -222,11 +308,12 @@ export default async function piNetcatExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "nc_read",
     label: "Netcat: read",
-    description: "Read and drain buffered output from a connected reverse shell.",
+    description: "Read and drain buffered output from a connected reverse shell. Use raw=true for binary-safe output (base64 only, no text field).",
     parameters: Type.Object({
       session_id: Type.String({ description: "Session ID from nc_sessions" }),
       timeout_ms: Type.Optional(Type.Number({ description: "Wait for output before returning", default: 1000, minimum: 0 })),
       max_bytes: Type.Optional(Type.Number({ description: "Maximum bytes to return", default: 65536, minimum: 1 })),
+      raw: Type.Optional(Type.Boolean({ description: "If true, return base64 + bytes only (no text field) for binary safety", default: false })),
     }),
     async execute(_id, p) {
       try {
@@ -234,6 +321,7 @@ export default async function piNetcatExtension(pi: ExtensionAPI) {
           session_id: p.session_id,
           timeout_ms: p.timeout_ms ?? 1000,
           max_bytes: p.max_bytes ?? 65536,
+          raw: p.raw ?? false,
         }));
       } catch (e) {
         return errorResult(e);
@@ -280,15 +368,15 @@ export default async function piNetcatExtension(pi: ExtensionAPI) {
   });
 
   pi.registerTool({
-    name: "nc_listener_stop",
-    label: "Netcat: stop listener",
-    description: "Stop a controlled listener.",
+    name: "nc_events",
+    label: "Netcat: events",
+    description: "Retrieve daemon events (listener start/stop, session connect/close). Pass cursor from a previous response to get only new events.",
     parameters: Type.Object({
-      listener_id: Type.String({ description: "Listener ID from nc_listeners" }),
+      since: Type.Optional(Type.Number({ description: "Cursor: return events after this cursor value", default: 0, minimum: 0 })),
     }),
     async execute(_id, p) {
       try {
-        return jsonResult(await daemonRequest("listener_stop", { listener_id: p.listener_id }));
+        return jsonResult(await daemonRequest("events", { since: p.since ?? 0 }));
       } catch (e) {
         return errorResult(e);
       }

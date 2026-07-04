@@ -79,11 +79,12 @@ usage error. Add compatibility only as needed.
 | `nc_info` | Show daemon status and the shim path to prepend to `PATH` |
 | `nc_listener_start` | Start a controlled TCP listener directly from Pi |
 | `nc_listeners` | List controlled listeners |
-| `nc_listener_stop` | Stop a listener |
-| `nc_sessions` | List connected reverse-shell sessions |
+| `nc_listener_stop` | Stop a listener and close its active sessions |
+| `nc_sessions` | List connected reverse-shell sessions (open and recently closed) |
 | `nc_read` | Drain buffered output from a session |
 | `nc_write` | Write input to a session |
 | `nc_close` | Close a session |
+| `nc_events` | Retrieve daemon events (listener/session lifecycle) |
 
 ## Workflow
 
@@ -94,10 +95,34 @@ usage error. Add compatibility only as needed.
    nc -lvnp 4444
    ```
 
-3. When a reverse shell connects, call `nc_sessions`.
-4. Use `nc_read` to collect output.
-5. Use `nc_write` to send commands. It appends a newline by default.
-6. Use `nc_close` or `nc_listener_stop` for cleanup.
+3. When a reverse shell connects, Pi shows a notification automatically.
+4. Use `nc_sessions` to find the session ID.
+5. Use `nc_read` to collect output.
+6. Use `nc_write` to send commands. It appends a newline by default.
+7. Use `nc_close` or `nc_listener_stop` for cleanup.
+
+### Connection notifications
+
+After the extension starts, a lightweight poll loop watches the daemon for
+`session_connected` and `session_closed` events. When a reverse shell connects,
+Pi displays an info notification with the remote address and session ID. When a
+session closes, a warning notification appears.
+
+### Binary-safe reads
+
+By default, `nc_read` returns `text` (UTF-8) and `base64` fields. For binary
+payloads, pass `raw: true` to omit the `text` field and return only `base64`
+and `bytes`:
+
+```json
+{ "session_id": "s1", "raw": true }
+```
+
+### Event history
+
+Use `nc_events` (with an optional `since` cursor) to query listener/session
+lifecycle events stored in the daemon. Each call returns events after the given
+cursor and a new cursor value for pagination.
 
 ## Configuration
 
@@ -105,6 +130,8 @@ usage error. Add compatibility only as needed.
 |---|---|---|
 | `PI_NETCAT_SOCKET` | `$TMPDIR/pi-netcat/pi-netcat.sock` | Unix socket used by the daemon, shim, and Pi tools |
 | `PI_NETCAT_MAX_BUFFER_BYTES` | `1048576` | Per-session output buffer cap |
+| `PI_NETCAT_MAX_CLOSED_SESSIONS` | `100` | Max closed sessions kept in memory for visibility |
+| `PI_NETCAT_MAX_EVENTS` | `500` | Max lifecycle events kept in the daemon |
 | `PI_NETCAT_DISABLE` | unset | Any non-empty value disables the Pi extension |
 
 ## Notes
@@ -116,3 +143,17 @@ usage error. Add compatibility only as needed.
 - Reverse shells do not have reliable command-completion markers. Prefer
   timeout-based reads and explicit commands such as `printf` markers when you
   need deterministic output boundaries.
+- Closed sessions are retained (up to `PI_NETCAT_MAX_CLOSED_SESSIONS`) for
+  visibility but are pruned when the limit is exceeded.
+- `nc_listener_stop` destroys all active sockets on that listener immediately.
+
+## Smoke test
+
+```bash
+export PI_NETCAT_SOCKET=$(mktemp -u).sock
+# Terminal 1: start listener
+node assets/nc -lvnp 4444
+# Terminal 2: connect with a real client netcat, not the shim
+echo "hello" | /usr/bin/nc 127.0.0.1 4444
+# Terminal 1 should show verbose output; Pi tools can then list/read sessions.
+```

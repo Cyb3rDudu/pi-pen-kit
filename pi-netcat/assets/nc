@@ -109,6 +109,6 @@ process.on("SIGTERM", async () => {
   }
 });
 
-// Netcat listener mode normally blocks. Keep the shim process alive so foreground
-// use still looks familiar while the daemon preserves sessions for Pi tools.
-setInterval(() => {}, 60_000);
+// Netcat listener mode normally blocks. Keep the shim process alive even when
+// a tool runner closes stdin; a pending stdin stream alone is not reliable.
+setTimeout(() => {}, 2_147_483_647);
