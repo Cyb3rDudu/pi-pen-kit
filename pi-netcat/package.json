@@ -1,0 +1,36 @@
+{
+  "name": "pi-netcat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pi extension and nc shim for agent-controllable reverse shell listeners",
+  "license": "MIT",
+  "author": "Cyb3rDudu",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "keywords": [
+    "pi-extension",
+    "pi-coding-agent",
+    "netcat",
+    "reverse-shell",
+    "pentest"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Cyb3rDudu/pi-pen-kit.git"
+  },
+  "devDependencies": {
+    "typebox": "^1.1.38",
+    "vitest": "^4.1.7"
+  }
+}

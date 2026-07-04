@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { createConnection } from "node:net";
+import { mkdirSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const daemonPath = join(here, "pi-nc-daemon.mjs");
+const socketPath = process.env.PI_NETCAT_SOCKET || join(tmpdir(), "pi-netcat", "pi-netcat.sock");
+
+function usage() {
+  console.error("pi-netcat nc shim supports listener mode such as: nc -lvnp 4444");
+  process.exit(2);
+}
+
+function parseArgs(argv) {
+  let listen = false;
+  let verbose = false;
+  let host = "0.0.0.0";
+  let port;
+  const positional = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "-p") {
+      port = Number(argv[++i]);
+      continue;
+    }
+    if (arg.startsWith("-") && arg.length > 1) {
+      for (const flag of arg.slice(1)) {
+        if (flag === "l") listen = true;
+        else if (flag === "v") verbose = true;
+        else if (flag === "n") continue;
+        else if (flag === "p") {
+          port = Number(argv[++i]);
+          break;
+        } else {
+          usage();
+        }
+      }
+      continue;
+    }
+    positional.push(arg);
+  }
+
+  if (positional.length === 1 && port === undefined) port = Number(positional[0]);
+  else if (positional.length >= 2 && port === undefined) {
+    host = positional[positional.length - 2];
+    port = Number(positional[positional.length - 1]);
+  }
+
+  if (!listen || !Number.isInteger(port) || port < 1 || port > 65535) usage();
+  return { host, port, verbose };
+}
+
+function socketExists() {
+  try {
+    return statSync(socketPath).isSocket();
+  } catch {
+    return false;
+  }
+}
+
+async function ensureDaemon() {
+  if (socketExists()) return;
+  mkdirSync(dirname(socketPath), { recursive: true });
+  const child = spawn(process.execPath, [daemonPath], {
+    detached: true,
+    stdio: "ignore",
+    env: { ...process.env, PI_NETCAT_SOCKET: socketPath },
+  });
+  child.unref();
+
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    if (socketExists()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`daemon did not create ${socketPath}`);
+}
+
+async function request(action, params = {}) {
+  await ensureDaemon();
+  return new Promise((resolve, reject) => {
+    const sock = createConnection(socketPath);
+    let data = "";
+    sock.setEncoding("utf8");
+    sock.on("connect", () => sock.write(JSON.stringify({ action, ...params }) + "\n"));
+    sock.on("data", (chunk) => (data += chunk));
+    sock.on("error", reject);
+    sock.on("end", () => {
+      const res = JSON.parse(data || "{}");
+      if (res.ok === false) reject(new Error(res.error));
+      else resolve(res);
+    });
+  });
+}
+
+const parsed = parseArgs(process.argv.slice(2));
+const res = await request("listener_start", {
+  host: parsed.host,
+  port: parsed.port,
+  label: `nc ${process.argv.slice(2).join(" ")}`,
+  source: "nc-shim",
+});
+
+const listener = res.listener;
+if (parsed.verbose) {
+  console.error(`pi-netcat listening on ${listener.host}:${listener.port} (${listener.id})`);
+  console.error(`Pi tools: nc_sessions, nc_read, nc_write, nc_close`);
+}
+
+process.on("SIGINT", async () => {
+  try {
+    await request("listener_stop", { listener_id: listener.id });
+  } finally {
+    process.exit(130);
+  }
+});
+process.on("SIGTERM", async () => {
+  try {
+    await request("listener_stop", { listener_id: listener.id });
+  } finally {
+    process.exit(143);
+  }
+});
+
+// Netcat listener mode normally blocks. Keep the shim process alive so foreground
+// use still looks familiar while the daemon preserves sessions for Pi tools.
+setInterval(() => {}, 60_000);

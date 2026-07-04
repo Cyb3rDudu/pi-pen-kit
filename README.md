@@ -17,6 +17,7 @@
 |---|---|---|
 | [`pi-sliver`](./pi-sliver/README.md) | Pi extension | [Sliver](https://sliver.sh/) C2 operator client — 25 tools for sessions, beacons, listeners, implants |
 | [`pi-metasploit`](./pi-metasploit/README.md) | Pi extension | [Metasploit](https://www.metasploit.com/) RPC operator client — 22 tools for exploits, sessions, payloads |
+| [`pi-netcat`](./pi-netcat/README.md) | Pi extension + assets | Controlled `nc` shim and daemon for agent-usable reverse-shell listeners |
 | [`sliver-script`](./sliver-script/README.md) | Library | Sliver gRPC client for Node.js (fork of [sliverarmory/sliver-script](https://github.com/sliverarmory/sliver-script)) |
 | [`msf-script`](./msf-script/README.md) | Library | Metasploit RPC client for Node.js (HTTP + MessagePack) |
 
@@ -28,14 +29,16 @@ git clone https://github.com/Cyb3rDudu/pi-pen-kit.git ~/src/pi-pen-kit
 # Install dependencies
 cd ~/src/pi-pen-kit/pi-sliver && npm install
 cd ~/src/pi-pen-kit/pi-metasploit && npm install
+cd ~/src/pi-pen-kit/pi-netcat && npm install
 
 # Register extensions with Pi
 # Add to ~/.pi/agent/settings.json → packages array:
 #   "../../src/pi-pen-kit/pi-sliver"
 #   "../../src/pi-pen-kit/pi-metasploit"
+#   "../../src/pi-pen-kit/pi-netcat"
 ```
 
-Restart Pi. The extensions auto-connect to their respective C2 servers on startup.
+Restart Pi. The extensions load on startup and connect to their backing services when needed.
 
 ## Compatibility
 
