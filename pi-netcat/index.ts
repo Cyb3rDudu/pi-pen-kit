@@ -11,7 +11,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createConnection } from "node:net";
@@ -55,8 +55,41 @@ async function socketExists(path: string): Promise<boolean> {
   }
 }
 
+function daemonProbe(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const sock = createConnection(SOCKET_PATH);
+    const timer = setTimeout(() => {
+      sock.destroy();
+      reject(new Error("pi-netcat daemon probe timed out"));
+    }, 1000);
+
+    sock.setEncoding("utf8");
+    sock.on("connect", () => {
+      sock.write(JSON.stringify({ action: "info" }) + "\n");
+    });
+    sock.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    sock.on("data", () => {});
+    sock.on("end", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 async function ensureDaemon(): Promise<void> {
-  if (await socketExists(SOCKET_PATH)) return;
+  if (await socketExists(SOCKET_PATH)) {
+    try {
+      await daemonProbe();
+      return;
+    } catch {
+      try {
+        await rm(SOCKET_PATH);
+      } catch {}
+    }
+  }
   await mkdir(dirname(SOCKET_PATH), { recursive: true });
   if (!existsSync(DAEMON_PATH)) throw new Error(`pi-netcat daemon not found at ${DAEMON_PATH}`);
 

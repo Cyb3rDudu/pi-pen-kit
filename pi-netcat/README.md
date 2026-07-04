@@ -64,7 +64,9 @@ The shim intentionally supports the listener forms agents usually emit:
 nc -lvnp 4444
 nc -lnvp 4444
 nc -l -p 4444
+nc -l -s 0.0.0.0 -p 4444
 nc -lvn 0.0.0.0 4444
+nc -k -lvnp 4444
 ```
 
 Unsupported client-mode or file-transfer-style `nc` usage exits with a short
