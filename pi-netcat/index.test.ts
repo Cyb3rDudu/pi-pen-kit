@@ -308,4 +308,50 @@ describe("daemon integration", () => {
     expect(session.closed_at).toBeDefined();
     expect(session.open).toBe(false);
   });
+
+  it("waits for a new session and tracks metadata", async () => {
+    if (!integrationAvailable) return;
+    const port = 19879;
+    const res = await daemonRequest("listener_start", { host: "127.0.0.1", port, label: "wait-test", source: "test" });
+    const listenerId = res.listener.id;
+    const events = await daemonRequest("events", { since: 0 });
+    const waitPromise = daemonRequest("wait_session", {
+      listener_id: listenerId,
+      since: events.cursor,
+      timeout_ms: 3000,
+    });
+
+    const client = createConnection({ host: "127.0.0.1", port });
+    await new Promise<void>((resolve, reject) => {
+      client.on("connect", () => {
+        client.write("ready\n");
+        resolve();
+      });
+      client.on("error", reject);
+    });
+
+    const waited = await waitPromise;
+    expect(waited.session.open).toBe(true);
+    expect(waited.event.type).toBe("session_connected");
+
+    const readRes = await daemonRequest("read", { session_id: waited.session.id, timeout_ms: 500, max_bytes: 65536 });
+    expect(readRes.text).toContain("ready");
+    expect(readRes.session.last_read_at).toBeDefined();
+    expect(readRes.session.last_output_at).toBeDefined();
+    expect(readRes.session.bytes_in).toBeGreaterThan(0);
+
+    const writeRes = await daemonRequest("write", { session_id: waited.session.id, data: "echo hi", append_newline: true });
+    expect(writeRes.session.last_write_at).toBeDefined();
+    expect(writeRes.session.bytes_out).toBeGreaterThan(0);
+
+    client.destroy();
+    await daemonRequest("listener_stop", { listener_id: listenerId });
+  });
+
+  it("reports wait_session timeout", async () => {
+    if (!integrationAvailable) return;
+    const waited = await daemonRequest("wait_session", { since: 999999, timeout_ms: 10 });
+    expect(waited.timed_out).toBe(true);
+    expect(waited.session).toBeNull();
+  });
 });

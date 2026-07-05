@@ -330,6 +330,28 @@ export default async function piNetcatExtension(pi: ExtensionAPI) {
   });
 
   pi.registerTool({
+    name: "nc_wait_session",
+    label: "Netcat: wait session",
+    description: "Wait for a new reverse-shell session event, optionally scoped to one listener.",
+    parameters: Type.Object({
+      listener_id: Type.Optional(Type.String({ description: "Optional listener ID to wait on" })),
+      since: Type.Optional(Type.Number({ description: "Event cursor to wait after", default: 0, minimum: 0 })),
+      timeout_ms: Type.Optional(Type.Number({ description: "Maximum wait time", default: 30000, minimum: 0 })),
+    }),
+    async execute(_id, p) {
+      try {
+        return jsonResult(await daemonRequest("wait_session", {
+          listener_id: p.listener_id ?? "",
+          since: p.since ?? 0,
+          timeout_ms: p.timeout_ms ?? 30000,
+        }));
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
+  pi.registerTool({
     name: "nc_write",
     label: "Netcat: write",
     description: "Write input to a connected reverse shell.",
@@ -337,6 +359,7 @@ export default async function piNetcatExtension(pi: ExtensionAPI) {
       session_id: Type.String({ description: "Session ID from nc_sessions" }),
       data: Type.String({ description: "Data or command to send" }),
       append_newline: Type.Optional(Type.Boolean({ description: "Append newline after data", default: true })),
+      timeout_ms: Type.Optional(Type.Number({ description: "Write flush timeout", default: 1000, minimum: 1 })),
     }),
     async execute(_id, p) {
       try {
@@ -344,6 +367,80 @@ export default async function piNetcatExtension(pi: ExtensionAPI) {
           session_id: p.session_id,
           data: p.data,
           append_newline: p.append_newline ?? true,
+          timeout_ms: p.timeout_ms ?? 1000,
+        }));
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "nc_interrupt",
+    label: "Netcat: interrupt",
+    description: "Best-effort Ctrl-C or Ctrl-D for a session stuck in a foreground command.",
+    parameters: Type.Object({
+      session_id: Type.String({ description: "Session ID from nc_sessions" }),
+      signal: Type.Optional(Type.Union([Type.Literal("interrupt"), Type.Literal("eof")], {
+        description: "interrupt sends Ctrl-C; eof sends Ctrl-D",
+        default: "interrupt",
+      })),
+      timeout_ms: Type.Optional(Type.Number({ description: "Write flush timeout", default: 1000, minimum: 1 })),
+    }),
+    async execute(_id, p) {
+      try {
+        return jsonResult(await daemonRequest("interrupt", {
+          session_id: p.session_id,
+          signal: p.signal ?? "interrupt",
+          timeout_ms: p.timeout_ms ?? 1000,
+        }));
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "nc_probe",
+    label: "Netcat: probe",
+    description: "Check whether a shell is command-responsive by sending a unique marker command.",
+    parameters: Type.Object({
+      session_id: Type.String({ description: "Session ID from nc_sessions" }),
+      timeout_ms: Type.Optional(Type.Number({ description: "Wait time for marker output", default: 5000, minimum: 1 })),
+      max_bytes: Type.Optional(Type.Number({ description: "Maximum bytes to read while probing", default: 65536, minimum: 1 })),
+    }),
+    async execute(_id, p) {
+      try {
+        return jsonResult(await daemonRequest("probe", {
+          session_id: p.session_id,
+          timeout_ms: p.timeout_ms ?? 5000,
+          max_bytes: p.max_bytes ?? 65536,
+        }));
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "nc_exec",
+    label: "Netcat: exec",
+    description: "Run one shell command with a remote timeout and read until a unique completion marker.",
+    parameters: Type.Object({
+      session_id: Type.String({ description: "Session ID from nc_sessions" }),
+      command: Type.String({ description: "Shell command to run" }),
+      remote_timeout_seconds: Type.Optional(Type.Number({ description: "Remote timeout wrapper duration", default: 10, minimum: 1 })),
+      timeout_ms: Type.Optional(Type.Number({ description: "Local wait time for completion marker", default: 12000, minimum: 1000 })),
+      max_bytes: Type.Optional(Type.Number({ description: "Maximum bytes to collect", default: 262144, minimum: 1 })),
+    }),
+    async execute(_id, p) {
+      try {
+        return jsonResult(await daemonRequest("exec", {
+          session_id: p.session_id,
+          command: p.command,
+          remote_timeout_seconds: p.remote_timeout_seconds ?? 10,
+          timeout_ms: p.timeout_ms ?? 12000,
+          max_bytes: p.max_bytes ?? 262144,
         }));
       } catch (e) {
         return errorResult(e);

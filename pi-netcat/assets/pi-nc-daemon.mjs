@@ -11,7 +11,7 @@ const MAX_EVENTS = Number(process.env.PI_NETCAT_MAX_EVENTS || 500);
 
 /** @type {Map<string, { id: string, host: string, port: number, label: string, source: string, created_at: string, server: import("node:net").Server }>} */
 const listeners = new Map();
-/** @type {Map<string, { id: string, listener_id: string, remote: string, connected_at: string, closed_at?: string, socket: import("node:net").Socket, chunks: Buffer[], buffered: number }>} */
+/** @type {Map<string, { id: string, listener_id: string, remote: string, connected_at: string, closed_at?: string, last_output_at?: string, last_read_at?: string, last_write_at?: string, last_command?: string, bytes_in: number, bytes_out: number, socket: import("node:net").Socket, chunks: Buffer[], buffered: number }>} */
 const sessions = new Map();
 
 /** @type {Array<{ cursor: number, type: string, listener_id?: string, session_id?: string, remote?: string, host?: string, port?: number, ts: string }>} */
@@ -74,6 +74,12 @@ function sessionSummary(s) {
     remote: s.remote,
     connected_at: s.connected_at,
     closed_at: s.closed_at,
+    last_output_at: s.last_output_at,
+    last_read_at: s.last_read_at,
+    last_write_at: s.last_write_at,
+    last_command: s.last_command,
+    bytes_in: s.bytes_in,
+    bytes_out: s.bytes_out,
     buffered_bytes: s.buffered,
     open: !s.closed_at && !s.socket.destroyed,
   };
@@ -83,11 +89,27 @@ function appendOutput(session, chunk) {
   const buf = Buffer.from(chunk);
   session.chunks.push(buf);
   session.buffered += buf.length;
+  session.bytes_in += buf.length;
+  session.last_output_at = now();
 
   while (session.buffered > MAX_BUFFER_BYTES && session.chunks.length > 0) {
     const removed = session.chunks.shift();
     session.buffered -= removed?.length || 0;
   }
+}
+
+function waitForOutput(session, timeoutMs) {
+  const deadline = Date.now() + Math.max(0, timeoutMs || 0);
+  return new Promise((resolve) => {
+    function check() {
+      if (session.buffered > 0 || session.closed_at || Date.now() >= deadline) {
+        resolve();
+        return;
+      }
+      setTimeout(check, 50);
+    }
+    check();
+  });
 }
 
 function drainOutput(session, maxBytes) {
@@ -131,6 +153,8 @@ function startListener({ host = "0.0.0.0", port, label = "", source = "unknown" 
         socket,
         chunks: [],
         buffered: 0,
+        bytes_in: 0,
+        bytes_out: 0,
       };
       sessions.set(sessionId, session);
       emitEvent("session_connected", { session_id: sessionId, listener_id: id, remote });
@@ -154,6 +178,76 @@ function startListener({ host = "0.0.0.0", port, label = "", source = "unknown" 
       resolve(listenerSummary(listener));
     });
   });
+}
+
+function writeSession(sessionId, session, data, { appendNewline = true, timeoutMs = 1000, command } = {}) {
+  if (session.closed_at || session.socket.destroyed) throw new Error(`session is closed: ${sessionId}`);
+  const text = String(data ?? "") + (appendNewline === false ? "" : "\n");
+  const bytes = Buffer.byteLength(text);
+  session.bytes_out += bytes;
+  session.last_write_at = now();
+  if (command !== undefined) session.last_command = String(command);
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`write timeout for ${sessionId}`)), timeoutMs);
+    const done = () => {
+      clearTimeout(timer);
+      resolve({ ok: true, session: sessionSummary(session), bytes });
+    };
+    const flushed = session.socket.write(text, (err) => {
+      if (err) {
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+    if (flushed) done();
+    else session.socket.once("drain", done);
+  });
+}
+
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
+function makeMarker(prefix) {
+  return `__PI_NC_${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}__`;
+}
+
+async function readUntilMarker(session, marker, timeoutMs, maxBytes) {
+  const deadline = Date.now() + Math.max(1, timeoutMs || 10000);
+  let collected = Buffer.alloc(0);
+  let markerSeen = false;
+
+  while (Date.now() < deadline && !session.closed_at) {
+    if (session.buffered === 0) {
+      await waitForOutput(session, Math.min(100, deadline - Date.now()));
+    }
+    const chunk = drainOutput(session, Math.max(1, maxBytes - collected.length));
+    if (chunk.length > 0) {
+      collected = Buffer.concat([collected, chunk]);
+      const text = collected.toString("utf8");
+      if (text.includes(marker)) {
+        markerSeen = true;
+        break;
+      }
+      if (collected.length >= maxBytes) break;
+    }
+  }
+
+  session.last_read_at = now();
+  return { data: collected, marker_seen: markerSeen, timed_out: !markerSeen };
+}
+
+function parseExecOutput(text, marker) {
+  const idx = text.lastIndexOf(marker);
+  if (idx === -1) return { output: text, exit_code: null };
+  const before = text.slice(0, idx);
+  const after = text.slice(idx + marker.length);
+  const match = after.match(/:(\d+)/);
+  return {
+    output: before,
+    exit_code: match ? Number(match[1]) : null,
+  };
 }
 
 function stopListener(listenerId) {
@@ -202,6 +296,22 @@ async function handle(req) {
       return { ok: true, ...stopListener(req.listener_id) };
     case "sessions":
       return { ok: true, sessions: [...sessions.values()].map(sessionSummary) };
+    case "wait_session": {
+      const since = typeof req.since === "number" ? req.since : 0;
+      const listenerId = typeof req.listener_id === "string" && req.listener_id ? req.listener_id : undefined;
+      const deadline = Date.now() + Math.max(0, req.timeout_ms || 30000);
+      while (Date.now() < deadline) {
+        const match = [...events.values()].find(
+          (e) => e.cursor > since && e.type === "session_connected" && (!listenerId || e.listener_id === listenerId),
+        );
+        if (match) {
+          const session = sessions.get(match.session_id);
+          return { ok: true, event: match, session: session ? sessionSummary(session) : undefined, cursor: nextCursor - 1 };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return { ok: true, event: null, session: null, cursor: nextCursor - 1, timed_out: true };
+    }
     case "events": {
       const since = typeof req.since === "number" ? req.since : 0;
       const result = events.filter((e) => e.cursor > since);
@@ -214,6 +324,7 @@ async function handle(req) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       const data = drainOutput(session, req.max_bytes || 65536);
+      session.last_read_at = now();
       const res = {
         ok: true,
         session: sessionSummary(session),
@@ -228,10 +339,68 @@ async function handle(req) {
     }
     case "write": {
       const session = getSession(req.session_id);
-      if (session.closed_at || session.socket.destroyed) throw new Error(`session is closed: ${req.session_id}`);
-      const text = String(req.data ?? "") + (req.append_newline === false ? "" : "\n");
-      session.socket.write(text);
-      return { ok: true, session: sessionSummary(session), bytes: Buffer.byteLength(text) };
+      return await writeSession(req.session_id, session, req.data, {
+        appendNewline: req.append_newline !== false,
+        timeoutMs: req.timeout_ms || 1000,
+      });
+    }
+    case "interrupt": {
+      const session = getSession(req.session_id);
+      const signal = req.signal === "eof" ? "\x04" : "\x03";
+      return await writeSession(req.session_id, session, signal, {
+        appendNewline: false,
+        timeoutMs: req.timeout_ms || 1000,
+      });
+    }
+    case "probe": {
+      const session = getSession(req.session_id);
+      const marker = makeMarker("PROBE");
+      await writeSession(req.session_id, session, `printf '${marker}\\n'`, {
+        appendNewline: true,
+        timeoutMs: req.write_timeout_ms || 1000,
+        command: "probe",
+      });
+      const result = await readUntilMarker(session, marker, req.timeout_ms || 5000, req.max_bytes || 65536);
+      return {
+        ok: true,
+        session: sessionSummary(session),
+        marker,
+        responsive: result.marker_seen,
+        timed_out: result.timed_out,
+        bytes: result.data.length,
+        text: result.data.toString("utf8"),
+        base64: result.data.toString("base64"),
+      };
+    }
+    case "exec": {
+      const session = getSession(req.session_id);
+      const marker = makeMarker("DONE");
+      const command = String(req.command ?? "");
+      if (!command.trim()) throw new Error("command is required");
+      const remoteTimeout = Math.max(1, Number(req.remote_timeout_seconds || 10));
+      const localTimeout = Math.max(1000, Number(req.timeout_ms || (remoteTimeout + 2) * 1000));
+      const maxBytes = Math.max(1, Number(req.max_bytes || 262144));
+      const quotedCommand = shellQuote(command);
+      const payload = `timeout ${remoteTimeout} sh -c ${quotedCommand}; __pi_nc_ec=$?; printf '\\n${marker}:%s\\n' \"$__pi_nc_ec\"`;
+      await writeSession(req.session_id, session, payload, {
+        appendNewline: true,
+        timeoutMs: req.write_timeout_ms || 1000,
+        command,
+      });
+      const result = await readUntilMarker(session, marker, localTimeout, maxBytes);
+      const text = result.data.toString("utf8");
+      const parsed = parseExecOutput(text, marker);
+      return {
+        ok: true,
+        session: sessionSummary(session),
+        marker,
+        marker_seen: result.marker_seen,
+        timed_out: result.timed_out,
+        exit_code: parsed.exit_code,
+        output: parsed.output,
+        bytes: result.data.length,
+        base64: result.data.toString("base64"),
+      };
     }
     case "close": {
       const session = getSession(req.session_id);

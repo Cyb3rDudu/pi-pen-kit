@@ -81,8 +81,12 @@ usage error. Add compatibility only as needed.
 | `nc_listeners` | List controlled listeners |
 | `nc_listener_stop` | Stop a listener and close its active sessions |
 | `nc_sessions` | List connected reverse-shell sessions (open and recently closed) |
+| `nc_wait_session` | Wait for a new session event after triggering a shell |
 | `nc_read` | Drain buffered output from a session |
 | `nc_write` | Write input to a session |
+| `nc_interrupt` | Send Ctrl-C or Ctrl-D to a stuck foreground process |
+| `nc_probe` | Check whether a session is command-responsive |
+| `nc_exec` | Run one command with a timeout and completion marker |
 | `nc_close` | Close a session |
 | `nc_events` | Retrieve daemon events (listener/session lifecycle) |
 
@@ -97,9 +101,49 @@ usage error. Add compatibility only as needed.
 
 3. When a reverse shell connects, Pi shows a notification automatically.
 4. Use `nc_sessions` to find the session ID.
-5. Use `nc_read` to collect output.
-6. Use `nc_write` to send commands. It appends a newline by default.
-7. Use `nc_close` or `nc_listener_stop` for cleanup.
+5. Use `nc_read` to collect the initial prompt.
+6. Prefer `nc_exec` for commands. It appends a unique completion marker and
+   wraps the command with remote `timeout`.
+7. Use `nc_interrupt` then `nc_probe` if a session is open but not responding.
+8. Use `nc_close` or `nc_listener_stop` for cleanup.
+
+### Triggering shells
+
+Reverse-shell trigger commands often hang or time out because the HTTP request
+or command that launched the shell stays attached to it. That is expected. The
+success signal is the `session_connected` notification or `nc_wait_session`,
+not the trigger command's exit status.
+
+Recommended sequence:
+
+```text
+nc_listener_start
+trigger the reverse shell with a short HTTP/tool timeout
+nc_wait_session
+nc_read
+nc_exec
+```
+
+### Command execution
+
+`nc_exec` is the safer default for shell commands because raw `nc_write` can
+leave the shell stuck in foreground programs such as `curl`, `mysql`, `ssh`, or
+another `nc`.
+
+```json
+{
+  "session_id": "s1",
+  "command": "whoami && id && hostname",
+  "remote_timeout_seconds": 10,
+  "timeout_ms": 12000
+}
+```
+
+If a session becomes unresponsive:
+
+1. Run `nc_interrupt` with `signal: "interrupt"`.
+2. Run `nc_probe`.
+3. If probe times out, close the session and spawn a fresh shell.
 
 ### Connection notifications
 
@@ -140,9 +184,8 @@ cursor and a new cursor value for pagination.
   the controlled shim owns the listener from the beginning.
 - The daemon is local only and listens on a Unix socket. The TCP listeners you
   create are still exposed according to the host and port you bind.
-- Reverse shells do not have reliable command-completion markers. Prefer
-  timeout-based reads and explicit commands such as `printf` markers when you
-  need deterministic output boundaries.
+- Reverse shells do not have reliable prompts. Prefer `nc_exec` when you need
+  deterministic command boundaries and exit codes.
 - Closed sessions are retained (up to `PI_NETCAT_MAX_CLOSED_SESSIONS`) for
   visibility but are pruned when the limit is exceeded.
 - `nc_listener_stop` destroys all active sockets on that listener immediately.
