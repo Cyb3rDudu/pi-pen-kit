@@ -10,7 +10,7 @@
  *   MSF_PORT       msfrpcd port (default 55553)
  *   MSF_PASSWORD   RPC password (required, set via msfrpcd -P)
  *   MSF_USERNAME   RPC username (default msf)
- *   MSF_SSL        Use HTTPS (default true)
+ *   MSF_SSL        Use HTTPS (default false; set true for TLS)
  *   MSF_DISABLE    Any non-empty value disables the extension.
  *
  * License: MIT
@@ -32,7 +32,7 @@ const MSF_HOST = process.env.MSF_HOST?.trim() || "127.0.0.1";
 const MSF_PORT = parseInt(process.env.MSF_PORT?.trim() || "55553", 10);
 const MSF_PASSWORD = process.env.MSF_PASSWORD?.trim() || "";
 const MSF_USERNAME = process.env.MSF_USERNAME?.trim() || "msf";
-const MSF_SSL = process.env.MSF_SSL?.trim() !== "false";
+const MSF_SSL = process.env.MSF_SSL?.trim() === "true";
 const DOWNLOAD_DIR = process.env.MSF_DOWNLOAD_DIR?.trim() || join(tmpdir(), "pi-metasploit");
 
 function ensureDownloadDir(): string {

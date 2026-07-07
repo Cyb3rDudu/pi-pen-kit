@@ -64,13 +64,15 @@ Replaces the Python MCP server (`MetasploitMCP`) with a native Pi extension — 
 | `MSF_PORT` | `55553` | msfrpcd port |
 | `MSF_PASSWORD` | — | **Required** — RPC password (set via `msfrpcd -P`) |
 | `MSF_USERNAME` | `msf` | RPC username |
-| `MSF_SSL` | `true` | Use HTTPS for RPC |
+| `MSF_SSL` | `false` | Use HTTPS for RPC. Set `true` only if `msfrpcd` runs with SSL enabled. |
 | `MSF_DISABLE` | — | Any non-empty value disables the extension |
 
 Start msfrpcd before Pi:
 ```bash
 msfrpcd -P yourpassword -S -a 127.0.0.1
 ```
+
+The `-S` flag disables SSL, which is the recommended localhost setup. To use TLS instead, start `msfrpcd` without `-S` and export `MSF_SSL=true` before launching Pi.
 
 ## Tests
 

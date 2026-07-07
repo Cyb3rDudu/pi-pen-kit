@@ -100,9 +100,9 @@ sudo systemctl enable --now msfrpcd
 msfrpcd -P yourpassword -S -a 127.0.0.1 -p 55553
 ```
 
-> **Note**: The `-S` flag disables SSL for the RPC connection (msgpack over plain HTTP). This is fine for localhost. Remove `-S` and set `MSF_SSL=true` for remote connections.
+> **Note**: The `-S` flag disables SSL for the RPC connection (msgpack over plain HTTP). This is the recommended localhost setup. Remove `-S` and set `MSF_SSL=true` only when you intentionally run msfrpcd with TLS.
 >
-> If `MSF_SSL` is **not** explicitly set, the extension auto-detects: it tries the default SSL setting first, and if the connection times out (5 s), it automatically retries with the opposite setting. For instant connection, set `MSF_SSL=false` explicitly when using `-S`.
+> If `MSF_SSL` is **not** explicitly set, the extension defaults to `false` and talks to a `-S` msfrpcd without a retry delay. Set `MSF_SSL=true` for TLS-enabled msfrpcd.
 
 ### 2. Configure environment variables
 
@@ -112,7 +112,7 @@ Add to `~/.bashrc` or export before starting Pi:
 export MSF_PASSWORD="yourpassword"       # Required — must match msfrpcd -P
 export MSF_HOST="127.0.0.1"             # Default: 127.0.0.1
 export MSF_PORT="55553"                  # Default: 55553
-export MSF_SSL="false"                   # Default: true (set false if msfrpcd uses -S)
+export MSF_SSL="false"                   # Default: false for localhost msfrpcd -S
 export MSF_DOWNLOAD_DIR="/tmp/pi-metasploit"  # Where generated payloads are saved
 ```
 
@@ -132,7 +132,7 @@ Expected: Metasploit version, Ruby version, API version.
 | `MSF_PORT` | `55553` | msfrpcd port |
 | `MSF_PASSWORD` | — | **Required** — RPC password |
 | `MSF_USERNAME` | `msf` | RPC username |
-| `MSF_SSL` | `true` | Use HTTPS for RPC |
+| `MSF_SSL` | `false` | Use HTTPS for RPC. Set `true` only if msfrpcd runs with SSL enabled. |
 | `MSF_DISABLE` | — | Any non-empty value disables the extension |
 | `MSF_DOWNLOAD_DIR` | `$TMPDIR/pi-metasploit` | Local dir for generated payloads |
 
