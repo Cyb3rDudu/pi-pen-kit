@@ -1,0 +1,41 @@
+{
+  "name": "pi-cyb3r",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Always-on offensive-security harness for Pi. Loads the pi-pen-kit offensive extensions and the c2 skill, pins the cyb3r-27b-q8 model, and overwrites the system prompt with the verbatim catdev prompt that activates the Cyb3r-Agent-v2 LoRA.",
+  "license": "MIT",
+  "author": "Cyb3rDudu",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "echo \"no tests\" && exit 0",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "pi-extension",
+    "pi-coding-agent",
+    "catdev",
+    "cyb3r",
+    "pentest",
+    "offensive-security"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Cyb3rDudu/pi-pen-kit.git"
+  },
+  "dependencies": {
+    "jiti": "^2.7.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "^1.1.38",
+    "typescript": "^5.9.3"
+  }
+}
