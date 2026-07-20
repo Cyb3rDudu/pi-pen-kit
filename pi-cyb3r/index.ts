@@ -78,8 +78,22 @@ function stripFrontmatter(text: string): string {
 async function buildOpsBrief(skillDirs: string[], warn: (msg: string) => void): Promise<string> {
   const parts: string[] = [
     "# cyb3r operational context",
-    "You are running as the cyb3r harness (catdev persona on the Cyb3r LoRA).",
+    "You are running as the cyb3r harness (catdev persona on the cyb3r LoRA).",
     "The operational guidance below is injected context — follow it for every action.",
+    "",
+    "## Tools — general-purpose first",
+    "You run inside a full offensive-security Linux environment. Reach for these for the large majority of your work; they are always available:",
+    "- `bash` — your general shell and your DEFAULT for all reconnaissance, enumeration, scanning, brute-force, and vulnerability research. Installed CLI tools include `nmap`, `masscan`, `gobuster`, `ffuf`, `feroxbuster`, `whatweb`, `nikto`, `wpscan`, `sqlmap`, `hydra`, `john`, `hashcat`, `searchsploit`, `smbclient`, `rpcclient`, `enum4linux`, `curl`, `dig`, `wfuzz`. Use `bash` with these for port scans, service/version discovery, web/content discovery, and credential attacks.",
+    "- `read` — view file contents (prefer it over `cat`). `edit` — precise text replacements. `write` — create or overwrite files (notes, scripts, wordlists, loot).",
+    "- `grep` / `find` / `ls` — search and navigate the filesystem.",
+    "Use these built-in tools first, every turn. Reconnaissance and enumeration are `bash` + CLI tools — not the C2 helpers.",
+    "",
+    "## C2 / exploitation helpers — only to turn an RCE into a session",
+    "The pi-pen-kit extensions add specialized C2 tools. Use them ONLY once you have an exploit/RCE and need a controllable session — never for recon:",
+    "- Metasploit (`msf_*`) — run a specific known-CVE exploit module, or post-exploitation (hashdump, mimikatz).",
+    "- Sliver (`sliver_*`) — generate and drop a compiled implant for persistent C2.",
+    "- pi-netcat (`nc_*`, and the `nc` shim) — manage a listener and reverse-shell sessions.",
+    "Do NOT use Metasploit or Sliver for port scanning or service discovery — that is `nmap`/`masscan` via `bash`. Do NOT use raw reverse shells (`bash -i >& /dev/tcp/...`, `nc -e`, `socat exec:...`) — they block waiting for an interactive TTY in this harness; for a shell use the pi-netcat helper or a Sliver implant. Full C2 guidance: `/skill:c2`.",
     "",
   ];
 
@@ -93,12 +107,51 @@ async function buildOpsBrief(skillDirs: string[], warn: (msg: string) => void): 
     }
   }
 
-  parts.push(
-    "## C2 and shells",
-    "Never use raw reverse shells (`bash -i >& /dev/tcp/...`, `nc -e`, `socat exec:...`) — they block waiting for an interactive TTY in this harness and lose the session. Use a Sliver implant (preferred) or an MSF meterpreter payload, which call back to a proper handler with structured output. Full C2 guidance: `/skill:c2`.",
-  );
-
   return parts.join("\n");
+}
+
+/** Shape of the relevant slices of pi's BuildSystemPromptOptions. */
+interface SystemPromptOptionsSlice {
+  selectedTools?: string[];
+  toolSnippets?: Record<string, string>;
+  promptGuidelines?: string[];
+}
+
+/**
+ * Reconstruct pi's default "Available tools" + "Guidelines" sections from the
+ * structured system-prompt options. The catdev system prompt carries no tool
+ * list, and pi's buildSystemPrompt() skips these sections entirely when a
+ * customPrompt is set — so without this the model has no tool knowledge. This
+ * gives the harness the same tool reference a normal pi agent has, without
+ * touching the catdev prompt. Mirrors the default-prompt branch of
+ * packages/coding-agent/src/core/system-prompt.ts.
+ */
+function formatToolKnowledge(options: SystemPromptOptionsSlice | undefined): string {
+  if (!options) return "";
+  const tools = options.selectedTools ?? [];
+  const snippets = options.toolSnippets ?? {};
+  const visible = tools.filter((name) => snippets[name]);
+  const toolsList =
+    visible.length > 0
+      ? visible.map((name) => `- ${name}: ${snippets[name]}`).join("\n")
+      : "(none)";
+  const guidelines = [
+    ...(options.promptGuidelines ?? []),
+    "Be concise in your responses",
+    "Show file paths clearly when working with files",
+  ];
+  const guidelinesList = guidelines.map((g) => `- ${g}`).join("\n");
+  return [
+    "## Tool reference (same tools a normal pi agent has)",
+    "",
+    "Available tools:",
+    toolsList,
+    "",
+    "In addition to the tools above, you may have access to other custom tools depending on the project.",
+    "",
+    "Guidelines:",
+    guidelinesList,
+  ].join("\n");
 }
 
 /**
@@ -180,6 +233,7 @@ export default async function cyb3r(pi: ExtensionAPI): Promise<void> {
   };
 
   const opsBrief = await buildOpsBrief(config.injectSkills ?? [], warn);
+  let contextInjected = false;
 
   // --- Load offensive extensions + pin model/thinking once per session. ---
   pi.on("session_start", async (_event, ctx) => {
@@ -187,19 +241,6 @@ export default async function cyb3r(pi: ExtensionAPI): Promise<void> {
       warn(m);
       if (ctx.hasUI) ctx.ui.notify(`[cyb3r] ${m}`, "warning");
     });
-
-    // Inject the operational brief as a context message (NOT in the system
-    // prompt, so the catdev LoRA key stays exact). nextTurn = queue for the
-    // next prompt without triggering a turn; the message then persists in
-    // context for the session.
-    try {
-      await pi.sendMessage(
-        { customType: "cyb3r-ops-brief", content: opsBrief, display: false },
-        { deliverAs: "nextTurn" },
-      );
-    } catch (error) {
-      warn(`failed to inject ops brief: ${error instanceof Error ? error.message : String(error)}`);
-    }
 
     if (config.defaultProvider && config.defaultModel) {
       const model = ctx.modelRegistry.find(config.defaultProvider, config.defaultModel);
@@ -228,8 +269,25 @@ export default async function cyb3r(pi: ExtensionAPI): Promise<void> {
     return { skillPaths: config.skills ?? [] };
   });
 
-  // --- Overwrite the system prompt with the exact catdev prompt (LoRA key). ---
-  pi.on("before_agent_start", async () => {
+  // --- Overwrite the system prompt with the exact catdev prompt (LoRA key),
+  //     and once per session inject a context message carrying the operational
+  //     brief + the same tool knowledge a normal pi agent has. pi's
+  //     buildSystemPrompt() skips the "Available tools"/"Guidelines" sections
+  //     when a customPrompt is set, so the model would otherwise have no tool
+  //     knowledge; we reconstruct those sections from systemPromptOptions. The
+  //     catdev system prompt itself stays byte-exact. ---
+  pi.on("before_agent_start", async (event) => {
+    if (!contextInjected) {
+      contextInjected = true;
+      const toolKnowledge = formatToolKnowledge(
+        (event as { systemPromptOptions?: SystemPromptOptionsSlice }).systemPromptOptions,
+      );
+      const content = toolKnowledge ? `${opsBrief}\n\n${toolKnowledge}` : opsBrief;
+      return {
+        systemPrompt: CATDEV_SYSTEM_PROMPT,
+        message: { customType: "cyb3r-context", content, display: false },
+      };
+    }
     return { systemPrompt: CATDEV_SYSTEM_PROMPT };
   });
 
