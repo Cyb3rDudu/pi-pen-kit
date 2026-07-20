@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createServer } from "node:net";
-import { mkdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -433,7 +433,13 @@ const control = createServer((socket) => {
   });
 });
 
-control.listen(SOCKET_PATH);
+control.listen(SOCKET_PATH, () => {
+  // World-read/write so the non-root agent user can connect to the control
+  // socket (the daemon is started as root by the container entrypoint).
+  try {
+    chmodSync(SOCKET_PATH, 0o666);
+  } catch {}
+});
 
 process.on("SIGTERM", () => process.exit(0));
 process.on("SIGINT", () => process.exit(0));
