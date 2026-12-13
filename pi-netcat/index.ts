@@ -102,28 +102,35 @@ function daemonProbe(): Promise<void> {
 }
 
 async function ensureDaemon(): Promise<void> {
+  if (DAEMON_ADDR) {
+    // TCP mode: the unix socket path is irrelevant; probe the address
+    // directly and never fall back to a local daemon.
+    try {
+      await daemonProbe();
+      return;
+    } catch {
+      throw new Error(
+        `pi-netcat: daemon at ${DAEMON_ADDR} is unreachable. It is configured ` +
+          "as managed (remote/tunneled); check that the remote host is up and " +
+          "its daemon and tunnel units are running.",
+      );
+    }
+  }
   if (await socketExists(SOCKET_PATH)) {
     try {
       await daemonProbe();
       return;
     } catch {
-      if (MANAGED_DAEMON) {
-        throw new Error(
-          `pi-netcat: daemon ${DAEMON_ADDR ? `at ${DAEMON_ADDR}` : `at ${SOCKET_PATH}`} is unreachable. ` +
-            "It is configured as managed (remote/tunneled); check that the " +
-            "remote host is up and its daemon and tunnel units are running.",
-        );
-      }
       try {
         await rm(SOCKET_PATH);
       } catch {}
     }
   }
-  if (MANAGED_DAEMON) {
+  if (SOCKET_OVERRIDE) {
     throw new Error(
-      `pi-netcat: no daemon ${DAEMON_ADDR ? `at ${DAEMON_ADDR}` : `at ${SOCKET_PATH}`}. It is ` +
-        "configured as managed (remote/tunneled); no local fallback is spawned. " +
-        "Start the remote daemon and its tunnel, then retry.",
+      `pi-netcat: no daemon at ${SOCKET_PATH}. PI_NETCAT_SOCKET points at a ` +
+        "managed daemon; no local fallback is spawned. Start the remote " +
+        "daemon and its tunnel, then retry.",
     );
   }
   await mkdir(dirname(SOCKET_PATH), { recursive: true });
