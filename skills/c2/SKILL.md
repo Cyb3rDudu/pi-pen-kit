@@ -138,15 +138,17 @@ msf_module_info(module_type="exploit", module_name="multi/handler") → details 
 
 **Only use this path when you specifically need MSF post-exploitation modules.**
 
-> **⚠️ Kali quirk (verified 2026-12):** the Kali `metasploit-framework`
-> package ships **no prebuilt Linux meterpreter stager/stage binaries**
-> (`data/meterpreter/` holds only the macOS stages and metsvc.exe).
-> Staged payloads like `linux/x64/meterpreter/reverse_tcp` therefore come
-> out as ~250-byte stage-less stubs that never call back — via msfvenom and
-> via `msf_generate_payload` alike. **Use the stageless variant instead:**
-> `linux/x64/meterpreter_reverse_tcp` (~1.1 MB, self-contained). If a
-> generated payload is suspiciously small (< 10 KB for meterpreter), you
-> hit this bug — regenerate stageless.
+> **ℹ️ Staged payload sizes (verified 2026-12 on MSF 6.5):** a staged
+> payload like `linux/x64/meterpreter/reverse_tcp` generates as a ~250-byte
+> ELF — that is **normal**, not a bug. The file carries only the stager;
+> the handler delivers the meterpreter stage over the same channel at
+> runtime (verified: a 250-byte payload against multi/handler opens a full
+> meterpreter session). Upstream ships the same empty-stage stager module.
+> A staged payload that never calls back is a **reachability or handler
+> problem** (target can't reach LHOST:LPORT, handler payload mismatch), not
+> a payload problem. Use the stageless variant
+> (`linux/x64/meterpreter_reverse_tcp`, ~1.1 MB, self-contained) when the
+> delivery channel cannot carry the stage exchange.
 
 ```bash
 # 1. Start a handler FIRST
