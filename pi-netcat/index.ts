@@ -20,7 +20,28 @@ import { fileURLToPath } from "node:url";
 const DISABLED = !!process.env.PI_NETCAT_DISABLE;
 const DEFAULT_BASE_DIR = join(tmpdir(), "pi-netcat");
 const DEFAULT_SOCKET = join(DEFAULT_BASE_DIR, "pi-netcat.sock");
-const SOCKET_PATH = process.env.PI_NETCAT_SOCKET?.trim() || DEFAULT_SOCKET;
+const SOCKET_OVERRIDE = process.env.PI_NETCAT_SOCKET?.trim();
+const SOCKET_PATH = SOCKET_OVERRIDE || DEFAULT_SOCKET;
+// PI_NETCAT_DAEMON=host:port points at a managed, possibly remote daemon,
+// e.g. an SSH-forwarded TCP port whose far end is the pi-nc-daemon unix
+// socket on kali-halo. In managed mode (daemon address or explicit socket
+// override) the extension never silently spawns a local daemon: an
+// unreachable daemon stays an error instead of moving listeners to halo.
+const DAEMON_ADDR = process.env.PI_NETCAT_DAEMON?.trim();
+const MANAGED_DAEMON = !!DAEMON_ADDR || !!SOCKET_OVERRIDE;
+
+function connectDaemon(): import("node:net").Socket {
+  if (DAEMON_ADDR) {
+    const idx = DAEMON_ADDR.lastIndexOf(":");
+    const host = DAEMON_ADDR.slice(0, idx) || "127.0.0.1";
+    const port = Number(DAEMON_ADDR.slice(idx + 1));
+    if (!Number.isFinite(port) || port <= 0 || port > 65535) {
+      throw new Error(`pi-netcat: invalid PI_NETCAT_DAEMON "${DAEMON_ADDR}" (want host:port)`);
+    }
+    return createConnection({ host, port });
+  }
+  return createConnection(SOCKET_PATH);
+}
 const DAEMON_PATH = join(dirname(fileURLToPath(import.meta.url)), "assets", "pi-nc-daemon.mjs");
 const EVENT_POLL_INTERVAL_MS = 2000;
 
@@ -58,7 +79,7 @@ async function socketExists(path: string): Promise<boolean> {
 
 function daemonProbe(): Promise<void> {
   return new Promise((resolve, reject) => {
-    const sock = createConnection(SOCKET_PATH);
+    const sock = connectDaemon();
     const timer = setTimeout(() => {
       sock.destroy();
       reject(new Error("pi-netcat daemon probe timed out"));
@@ -86,10 +107,24 @@ async function ensureDaemon(): Promise<void> {
       await daemonProbe();
       return;
     } catch {
+      if (MANAGED_DAEMON) {
+        throw new Error(
+          `pi-netcat: daemon ${DAEMON_ADDR ? `at ${DAEMON_ADDR}` : `at ${SOCKET_PATH}`} is unreachable. ` +
+            "It is configured as managed (remote/tunneled); check that the " +
+            "remote host is up and its daemon and tunnel units are running.",
+        );
+      }
       try {
         await rm(SOCKET_PATH);
       } catch {}
     }
+  }
+  if (MANAGED_DAEMON) {
+    throw new Error(
+      `pi-netcat: no daemon ${DAEMON_ADDR ? `at ${DAEMON_ADDR}` : `at ${SOCKET_PATH}`}. It is ` +
+        "configured as managed (remote/tunneled); no local fallback is spawned. " +
+        "Start the remote daemon and its tunnel, then retry.",
+    );
   }
   await mkdir(dirname(SOCKET_PATH), { recursive: true });
   if (!existsSync(DAEMON_PATH)) throw new Error(`pi-netcat daemon not found at ${DAEMON_PATH}`);
@@ -113,7 +148,7 @@ async function daemonRequest<T = unknown>(action: string, params: Record<string,
   await ensureDaemon();
 
   return new Promise((resolve, reject) => {
-    const sock = createConnection(SOCKET_PATH);
+    const sock = connectDaemon();
     let data = "";
     const timer = setTimeout(() => {
       sock.destroy();
