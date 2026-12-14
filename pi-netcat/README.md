@@ -86,7 +86,7 @@ usage error. Add compatibility only as needed.
 | `nc_write` | Write input to a session |
 | `nc_interrupt` | Send Ctrl-C or Ctrl-D to a stuck foreground process |
 | `nc_probe` | Check whether a session is command-responsive |
-| `nc_exec` | Run one command with a timeout and completion marker |
+| `nc_exec` | Run one command with a completion marker (POSIX, cmd.exe, PowerShell) |
 | `nc_close` | Close a session |
 | `nc_events` | Retrieve daemon events (listener/session lifecycle) |
 
@@ -102,8 +102,9 @@ usage error. Add compatibility only as needed.
 3. When a reverse shell connects, Pi shows a notification automatically.
 4. Use `nc_sessions` to find the session ID.
 5. Use `nc_read` to collect the initial prompt.
-6. Prefer `nc_exec` for commands. It appends a unique completion marker and
-   wraps the command with remote `timeout`.
+6. Prefer `nc_exec` for commands. It appends a unique completion marker;
+   on POSIX sessions it also wraps the command with a remote `timeout` and
+   reports the exit code.
 7. Use `nc_interrupt` then `nc_probe` if a session is open but not responding.
 8. Use `nc_close` or `nc_listener_stop` for cleanup.
 
@@ -129,6 +130,15 @@ nc_exec
 `nc_exec` is the safer default for shell commands because raw `nc_write` can
 leave the shell stuck in foreground programs such as `curl`, `mysql`, `ssh`, or
 another `nc`.
+
+**Shell dialects:** `nc_exec` accepts `shell: auto|posix|cmd|powershell`
+(default `auto`). `auto` fingerprints the session once — by echoing a line
+that expands differently per dialect — caches the result on the session, then
+wraps commands accordingly: POSIX gets the `timeout`/`sh -c`/exit-code wrapper,
+cmd.exe uses `command & echo MARKER`, PowerShell uses `command; echo MARKER`.
+Windows sessions therefore work out of the box; an explicit `shell` value
+overrides (and caches) the detection. `nc_probe` uses plain `echo` and is
+cross-shell safe.
 
 ```json
 {

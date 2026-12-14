@@ -78,6 +78,7 @@ function sessionSummary(s) {
     last_read_at: s.last_read_at,
     last_write_at: s.last_write_at,
     last_command: s.last_command,
+    shell_kind: s.shell_kind || null,
     bytes_in: s.bytes_in,
     bytes_out: s.bytes_out,
     buffered_bytes: s.buffered,
@@ -211,6 +212,26 @@ function shellQuote(value) {
 
 function makeMarker(prefix) {
   return `__PI_NC_${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}__`;
+}
+
+// Fingerprint the remote shell once per session. A single echo line expands
+// differently per dialect: cmd.exe expands %COMSPEC%, PowerShell expands
+// $env:COMPUTERNAME, POSIX sh expands neither and leaves the literal
+// ":COMPUTERNAME" behind (because $env is an undefined variable). The result
+// is cached on the session; callers may override it with an explicit shell.
+async function detectShellKind(sessionId, session) {
+  const marker = makeMarker("SHELL");
+  await writeSession(sessionId, session, `echo ${marker}_%COMSPEC%$env:COMPUTERNAME`, {
+    appendNewline: true,
+    timeoutMs: 1000,
+    command: "shell-detect",
+  });
+  const result = await readUntilMarker(session, marker, 4000, 8192);
+  const text = result.data.toString("utf8");
+  if (/cmd\.exe/i.test(text)) return "cmd";
+  if (text.includes(":COMPUTERNAME")) return "posix";
+  if (result.marker_seen) return "powershell";
+  return "posix";
 }
 
 async function readUntilMarker(session, marker, timeoutMs, maxBytes) {
@@ -355,7 +376,9 @@ async function handle(req) {
     case "probe": {
       const session = getSession(req.session_id);
       const marker = makeMarker("PROBE");
-      await writeSession(req.session_id, session, `printf '${marker}\\n'`, {
+      // Plain `echo` works on POSIX sh, cmd.exe, and PowerShell alike;
+      // printf only exists on POSIX and silently fails the probe elsewhere.
+      await writeSession(req.session_id, session, `echo ${marker}`, {
         appendNewline: true,
         timeoutMs: req.write_timeout_ms || 1000,
         command: "probe",
@@ -380,8 +403,28 @@ async function handle(req) {
       const remoteTimeout = Math.max(1, Number(req.remote_timeout_seconds || 10));
       const localTimeout = Math.max(1000, Number(req.timeout_ms || (remoteTimeout + 2) * 1000));
       const maxBytes = Math.max(1, Number(req.max_bytes || 262144));
-      const quotedCommand = shellQuote(command);
-      const payload = `timeout ${remoteTimeout} sh -c ${quotedCommand}; __pi_nc_ec=$?; printf '\\n${marker}:%s\\n' \"$__pi_nc_ec\"`;
+      const shellHint = String(req.shell || "auto");
+      if (!["auto", "posix", "cmd", "powershell"].includes(shellHint)) {
+        throw new Error(`unknown shell: ${shellHint} (use auto|posix|cmd|powershell)`);
+      }
+      if (shellHint !== "auto" || !session.shell_kind) {
+        session.shell_kind = shellHint === "auto"
+          ? await detectShellKind(req.session_id, session)
+          : shellHint;
+      }
+      const shellKind = session.shell_kind;
+      let payload;
+      if (shellKind === "cmd") {
+        // cmd.exe: '&' chains statements; no POSIX timeout/exit-code wrapper.
+        payload = `${command} & echo ${marker}`;
+      } else if (shellKind === "powershell") {
+        // PowerShell: ';' separates statements; echo is an alias of Write-Output.
+        payload = `${command}; echo ${marker}`;
+      } else {
+        // POSIX sh (default): remote timeout wrapper + exit code after marker.
+        const quotedCommand = shellQuote(command);
+        payload = `timeout ${remoteTimeout} sh -c ${quotedCommand}; __pi_nc_ec=$?; printf '\\n${marker}:%s\\n' \"$__pi_nc_ec\"`;
+      }
       await writeSession(req.session_id, session, payload, {
         appendNewline: true,
         timeoutMs: req.write_timeout_ms || 1000,
@@ -394,6 +437,7 @@ async function handle(req) {
         ok: true,
         session: sessionSummary(session),
         marker,
+        shell: shellKind,
         marker_seen: result.marker_seen,
         timed_out: result.timed_out,
         exit_code: parsed.exit_code,

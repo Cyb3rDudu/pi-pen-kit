@@ -445,7 +445,7 @@ export default async function piNetcatExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "nc_probe",
     label: "Netcat: probe",
-    description: "Check whether a shell is command-responsive by sending a unique marker command.",
+    description: "Check whether a shell is command-responsive by sending a unique marker command. Cross-shell safe (POSIX, cmd.exe, PowerShell).",
     parameters: Type.Object({
       session_id: Type.String({ description: "Session ID from nc_sessions" }),
       timeout_ms: Type.Optional(Type.Number({ description: "Wait time for marker output", default: 5000, minimum: 1 })),
@@ -467,11 +467,12 @@ export default async function piNetcatExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "nc_exec",
     label: "Netcat: exec",
-    description: "Run one shell command with a remote timeout and read until a unique completion marker.",
+    description: "Run one shell command and read until a unique completion marker. Works on POSIX, cmd.exe, and PowerShell sessions (shell=auto fingerprints the dialect once and caches it). Windows sessions need the cmd/powershell dialect — the POSIX timeout/printf wrapper never completes there.",
     parameters: Type.Object({
       session_id: Type.String({ description: "Session ID from nc_sessions" }),
       command: Type.String({ description: "Shell command to run" }),
-      remote_timeout_seconds: Type.Optional(Type.Number({ description: "Remote timeout wrapper duration", default: 10, minimum: 1 })),
+      shell: Type.Optional(Type.String({ description: "Remote shell dialect: auto (default — fingerprint once, cache), posix, cmd, or powershell", default: "auto" })),
+      remote_timeout_seconds: Type.Optional(Type.Number({ description: "Remote timeout wrapper duration (POSIX dialect only)", default: 10, minimum: 1 })),
       timeout_ms: Type.Optional(Type.Number({ description: "Local wait time for completion marker", default: 12000, minimum: 1000 })),
       max_bytes: Type.Optional(Type.Number({ description: "Maximum bytes to collect", default: 262144, minimum: 1 })),
     }),
@@ -480,6 +481,7 @@ export default async function piNetcatExtension(pi: ExtensionAPI) {
         return jsonResult(await daemonRequest("exec", {
           session_id: p.session_id,
           command: p.command,
+          shell: p.shell ?? "auto",
           remote_timeout_seconds: p.remote_timeout_seconds ?? 10,
           timeout_ms: p.timeout_ms ?? 12000,
           max_bytes: p.max_bytes ?? 262144,

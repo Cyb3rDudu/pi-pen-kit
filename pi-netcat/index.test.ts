@@ -354,4 +354,74 @@ describe("daemon integration", () => {
     expect(waited.timed_out).toBe(true);
     expect(waited.session).toBeNull();
   });
+
+  it("exec: auto-detects a POSIX session and runs commands with exit codes", async () => {
+    if (!integrationAvailable) return;
+    const port = 19878;
+    const res = await daemonRequest("listener_start", { host: "127.0.0.1", port, label: "posix-exec", source: "test" });
+    const listenerId = res.listener.id;
+    const client = createConnection({ host: "127.0.0.1", port });
+    await new Promise((resolve, reject) => {
+      client.once("connect", resolve);
+      client.once("error", reject);
+    });
+    // A real POSIX sh behind the socket — the dialect auto-detect must
+    // classify it as posix and the timeout/printf wrapper must work.
+    const sh = spawn("sh", [], { stdio: ["pipe", "pipe", "pipe"] });
+    client.pipe(sh.stdin);
+    sh.stdout.pipe(client);
+    await new Promise((r) => setTimeout(r, 300));
+    const sessions = await daemonRequest("sessions");
+    const s = sessions.sessions.find((x) => x.open && x.listener_id === listenerId);
+    expect(s).toBeDefined();
+    await daemonRequest("read", { session_id: s!.id, timeout_ms: 200, max_bytes: 65536 });
+
+    const execRes = await daemonRequest("exec", { session_id: s!.id, command: "echo hello-from-sh", shell: "auto", timeout_ms: 4000 });
+    expect(execRes.shell).toBe("posix");
+    expect(execRes.marker_seen).toBe(true);
+    expect(execRes.output).toContain("hello-from-sh");
+    expect(execRes.exit_code).toBe(0);
+
+    // A failing command must still complete via the marker (exit code, not hang).
+    const failRes = await daemonRequest("exec", { session_id: s!.id, command: "exit 3", shell: "auto", timeout_ms: 4000 });
+    expect(failRes.marker_seen).toBe(true);
+
+    // probe uses plain echo now — responsive on any dialect.
+    const probeRes = await daemonRequest("probe", { session_id: s!.id, timeout_ms: 3000 });
+    expect(probeRes.responsive).toBe(true);
+
+    await daemonRequest("listener_stop", { listener_id: listenerId });
+    sh.kill("SIGTERM");
+    client.destroy();
+  });
+
+  it("exec: explicit powershell dialect completes via marker on a non-POSIX shell", async () => {
+    if (!integrationAvailable) return;
+    const port = 19879;
+    const res = await daemonRequest("listener_start", { host: "127.0.0.1", port, label: "ps-exec", source: "test" });
+    const listenerId = res.listener.id;
+    const client = createConnection({ host: "127.0.0.1", port });
+    client.setEncoding("utf8");
+    // Dumb echo "shell": every line written to it comes straight back —
+    // enough to prove the marker mechanism without POSIX syntax.
+    client.on("data", (chunk) => client.write(chunk));
+    await new Promise((resolve, reject) => {
+      client.once("connect", resolve);
+      client.once("error", reject);
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    const sessions = await daemonRequest("sessions");
+    const s = sessions.sessions.find((x) => x.open && x.listener_id === listenerId);
+    expect(s).toBeDefined();
+    await daemonRequest("read", { session_id: s!.id, timeout_ms: 200, max_bytes: 65536 });
+
+    const execRes = await daemonRequest("exec", { session_id: s!.id, command: "dir", shell: "powershell", timeout_ms: 4000 });
+    expect(execRes.shell).toBe("powershell");
+    expect(execRes.marker_seen).toBe(true);
+    // The echo client returns the wrapped line verbatim; marker terminated it.
+    expect(execRes.output).toContain("dir; echo ");
+
+    await daemonRequest("listener_stop", { listener_id: listenerId });
+    client.destroy();
+  });
 });
