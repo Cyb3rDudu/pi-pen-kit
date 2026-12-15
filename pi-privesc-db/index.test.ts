@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sqlString, gtfoSql, lolbasSql, buildFtsMatch, searchSql, statusSql, resolveSearchMode } from "./index";
+import { sqlString, gtfoSql, gtfoCandidates, gtfoSuggestSql, lolbasSql, buildFtsMatch, searchSql, statusSql, resolveSearchMode, withBusyTimeout } from "./index";
 
 describe("sql builders", () => {
   it("escapes single quotes in string literals", () => {
@@ -84,5 +84,26 @@ describe("resolveSearchMode", () => {
   });
   it("never touches an explicit OR request", () => {
     expect(resolveSearchMode("or", [])).toEqual({ mode: "or", fellBack: false });
+  });
+});
+
+describe("gtfo alias resolution", () => {
+  it("strips trailing version digits (python3 → python)", () => {
+    expect(gtfoCandidates("python3")).toEqual(["python"]);
+    expect(gtfoCandidates("python2")).toEqual(["python"]);
+    expect(gtfoCandidates("perl5")).toEqual(["perl"]);
+  });
+  it("no candidate for plain names", () => {
+    expect(gtfoCandidates("scp")).toEqual([]);
+    expect(gtfoCandidates("")).toEqual([]);
+  });
+  it("suggest SQL prefix-matches", () => {
+    expect(gtfoSuggestSql("pyt")).toContain("LIKE lower('pyt%')");
+  });
+});
+
+describe("withBusyTimeout", () => {
+  it("prepends the pragma so parallel callers wait instead of failing", () => {
+    expect(withBusyTimeout("SELECT 1")).toBe("PRAGMA busy_timeout=5000; SELECT 1");
   });
 });

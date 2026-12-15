@@ -284,6 +284,14 @@ export interface PocSourceResult {
   hits: string[];
 }
 
+/** Strip ANSI/CSI/OSC escape sequences (searchsploit color output etc.). */
+export function stripAnsi(text: string): string {
+  return text
+    .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "")
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b[@-Z\\-_]/g, "");
+}
+
 export async function pocSearch(cveOrProduct: string, kind: "cve" | "product"): Promise<{
   runtime: string;
   sources: PocSourceResult[];
@@ -301,12 +309,26 @@ export async function pocSearch(cveOrProduct: string, kind: "cve" | "product"): 
     });
   } else if (await rt.has("searchsploit")) {
     try {
-      const { stdout } = await rt.run(["searchsploit", cveOrProduct], 30_000);
-      const clean = stdout.replace(/\x1b\[[0-9;]*m/g, "");
-      const hits = clean
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => l && l.includes("|") && !l.includes("Exploit Title") && !/^-+$/.test(l));
+      const isCveQuery = /^CVE-\d{4}-\d{4,}$/i.test(cveOrProduct);
+      const parse = (out: string): string[] =>
+        stripAnsi(out)
+          .split("\n")
+          .map((l) => l.trim())
+          .filter((l) => l && l.includes("|") && !l.includes("Exploit Title") && !/^-+$/.test(l));
+      let stdout = "";
+      let hits: string[] = [];
+      if (isCveQuery) {
+        // Exploit-DB indexes CVEs best via --cve; plain term search often misses.
+        ({ stdout } = await rt.run(["searchsploit", "--cve", cveOrProduct], 30_000));
+        hits = parse(stdout);
+        if (!hits.length) {
+          ({ stdout } = await rt.run(["searchsploit", cveOrProduct], 30_000));
+          hits = parse(stdout);
+        }
+      } else {
+        ({ stdout } = await rt.run(["searchsploit", cveOrProduct], 30_000));
+        hits = parse(stdout);
+      }
       sources.push({ source: "exploit-db", status: hits.length ? "ok" : "empty", hits: hits.slice(0, 30) });
     } catch (e) {
       sources.push({ source: "exploit-db", status: "error", note: String(e).slice(0, 200), hits: [] });
@@ -318,12 +340,26 @@ export async function pocSearch(cveOrProduct: string, kind: "cve" | "product"): 
   // 2. nuclei templates (grep by CVE id when known)
   if (rt.mode !== "none" && (await rt.has("nuclei"))) {
     try {
-      const { stdout } = await rt.run(
-        ["sh", "-c", `grep -rl -- "${cveOrProduct}" ~/nuclei-templates/http ~/nuclei-templates/dns 2>/dev/null | head -20 || true`],
-        30_000,
-      );
-      const hits = stdout.split("\n").map((l) => l.trim()).filter(Boolean);
-      sources.push({ source: "nuclei-templates", status: hits.length ? "ok" : "empty", hits: hits.slice(0, 20) });
+      const dirCheck = await rt.run(["sh", "-c", "test -d ~/nuclei-templates && echo yes || echo no"], 10_000);
+      if (!dirCheck.stdout.includes("yes")) {
+        sources.push({
+          source: "nuclei-templates",
+          status: "unavailable",
+          note: "~/nuclei-templates missing on runtime (git clone projectdiscovery/nuclei-templates or nuclei -update-templates)",
+          hits: [],
+        });
+      } else {
+        // Product queries: grep only the leading token — versions don't appear
+        // in template filenames/ids and would zero out every match.
+        const needle = (kind === "product" ? cveOrProduct.split(/\s+/)[0] : cveOrProduct)
+          .replace(/["`$\\]/g, "");
+        const { stdout } = await rt.run(
+          ["sh", "-c", `grep -rl -- "${needle}" ~/nuclei-templates 2>/dev/null | head -20 || true`],
+          60_000,
+        );
+        const hits = stdout.split("\n").map((l) => l.trim()).filter(Boolean);
+        sources.push({ source: "nuclei-templates", status: hits.length ? "ok" : "empty", hits: hits.slice(0, 20) });
+      }
     } catch (e) {
       sources.push({ source: "nuclei-templates", status: "error", note: String(e).slice(0, 200), hits: [] });
     }
@@ -524,13 +560,19 @@ export default function piVulnResearchExtension(pi: ExtensionAPI) {
         if (!xmlPath) return jsonResult({ ok: false, error: "xml_path is required" });
         let xml: string;
         const rt = await toolRuntime();
-        if (rt.mode === "ssh") {
+        if (existsSync(xmlPath)) {
+          xml = readFileSync(xmlPath, "utf8");
+        } else if (rt.mode === "ssh") {
           const { stdout } = await rt.run(["cat", xmlPath], 15_000);
           xml = stdout;
-        } else if (existsSync(xmlPath)) {
-          xml = readFileSync(xmlPath, "utf8");
+          if (!xml.trim()) {
+            throw new Error(`xml_path not found on tool runtime ${rt.host}: ${xmlPath} (also not on the agent host)`);
+          }
         } else {
-          return jsonResult({ ok: false, error: `xml not readable locally at ${xmlPath} and no ssh runtime configured` });
+          return jsonResult({
+            ok: false,
+            error: `xml_path ${xmlPath} exists neither on the agent host nor on a tool runtime — nmap -oX output lives where nmap ran; set PI_VULN_TOOLS_HOST or pass the runtime path`,
+          });
         }
         const findings = parseNmapXml(xml);
         return jsonResult({

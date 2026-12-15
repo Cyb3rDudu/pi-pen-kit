@@ -120,6 +120,24 @@ export function gtfoSql(binary: string): string {
   return `SELECT binary, yaml, text FROM gtfobins WHERE lower(binary)=lower(${sqlString(binary)}) LIMIT 5`;
 }
 
+export function gtfoSuggestSql(prefix: string): string {
+  return `SELECT binary FROM gtfobins WHERE lower(binary) LIKE lower(${sqlString(prefix + "%")}) LIMIT 5`;
+}
+
+/**
+ * Derive lookup candidates for binaries GTFOBins lists under a base name
+ * (python3/python2 → python, nodejs variants, …). Exact match first; the
+ * agent-facing tool reports which candidate resolved.
+ */
+export function gtfoCandidates(binary: string): string[] {
+  const b = binary.trim();
+  if (!b) return [];
+  const out: string[] = [];
+  const stripped = b.replace(/[0-9]+$/, "");
+  if (stripped && stripped !== b) out.push(stripped);
+  return out;
+}
+
 export function lolbasSql(binary: string): string {
   const stem = binary.replace(/\.exe$/i, "");
   return (
@@ -190,6 +208,28 @@ export function statusSql(): string {
 
 const MAX_TEXT = 12_000;
 
+/** Parallel-safe querying: busy_timeout + one retry on SQLITE_BUSY/locked. */
+export function withBusyTimeout(sql: string): string {
+  return `PRAGMA busy_timeout=5000; ${sql}`;
+}
+
+export async function safeQuery(
+  rt: DbRuntime,
+  sql: string,
+  attempts = 2,
+): Promise<unknown[]> {
+  try {
+    return await rt.query(withBusyTimeout(sql));
+  } catch (e) {
+    const msg = String(e);
+    if (attempts > 1 && /locked|busy/i.test(msg)) {
+      await new Promise((r) => setTimeout(r, 750));
+      return safeQuery(rt, sql, attempts - 1);
+    }
+    throw new Error(`privesc-db query failed: ${msg.slice(0, 200)}`);
+  }
+}
+
 function truncate(text: string, max = MAX_TEXT): string {
   return text.length > max ? text.slice(0, max) + " …[truncate]" : text;
 }
@@ -225,16 +265,43 @@ export default function piPrivescDbExtension(pi: ExtensionAPI) {
       if (rt.mode === "none") {
         return jsonResult({ ok: false, status: "unavailable", note: "no DB runtime (set PI_PRIVESC_TOOLS_HOST/PI_VULN_TOOLS_HOST or build the DB locally)" });
       }
-      const rows = (await runQuery(rt, gtfoSql(String(p.binary ?? "")))) as Array<{ binary: string; yaml: string; text: string }>;
-      if (!rows.length) {
-        return jsonResult({ ok: true, found: false, binary: p.binary, hint: "not in GTFOBins mirror" });
+      try {
+        const binary = String(p.binary ?? "").trim();
+        let rows = (await safeQuery(rt, gtfoSql(binary))) as Array<{ binary: string; yaml: string; text: string }>;
+        let resolvedFrom: string | null = null;
+        if (!rows.length) {
+          for (const cand of gtfoCandidates(binary)) {
+            rows = (await safeQuery(rt, gtfoSql(cand))) as typeof rows;
+            if (rows.length) {
+              resolvedFrom = cand;
+              break;
+            }
+          }
+        }
+        if (!rows.length) {
+          const suggestions = (await safeQuery(rt, gtfoSuggestSql(binary))) as Array<{ binary: string }>;
+          return jsonResult({
+            ok: true,
+            found: false,
+            binary,
+            hint: suggestions.length
+              ? `not in GTFOBins mirror; close matches: ${suggestions.map((s) => s.binary).join(", ")}`
+              : "not in GTFOBins mirror",
+          });
+        }
+        return jsonResult({
+          ok: true,
+          found: true,
+          runtime: `${rt.mode}:${rt.host}`,
+          resolved_from: resolvedFrom,
+          note: resolvedFrom
+            ? `GTFOBins lists this under '${resolvedFrom}' (entry covers the version family)`
+            : null,
+          results: rows.map((r) => ({ binary: r.binary, yaml: truncate(r.yaml) })),
+        });
+      } catch (e) {
+        return jsonResult({ ok: false, error: String(e).slice(0, 300) });
       }
-      return jsonResult({
-        ok: true,
-        found: true,
-        runtime: `${rt.mode}:${rt.host}`,
-        results: rows.map((r) => ({ binary: r.binary, yaml: truncate(r.yaml) })),
-      });
     },
   });
 
@@ -251,16 +318,20 @@ export default function piPrivescDbExtension(pi: ExtensionAPI) {
       if (rt.mode === "none") {
         return jsonResult({ ok: false, status: "unavailable", note: "no DB runtime" });
       }
-      const rows = (await runQuery(rt, lolbasSql(String(p.binary ?? "")))) as Array<{ binary: string; category: string; yaml: string }>;
-      if (!rows.length) {
-        return jsonResult({ ok: true, found: false, binary: p.binary, hint: "not in LOLBAS mirror" });
+      try {
+        const rows = (await safeQuery(rt, lolbasSql(String(p.binary ?? "")))) as Array<{ binary: string; category: string; yaml: string }>;
+        if (!rows.length) {
+          return jsonResult({ ok: true, found: false, binary: p.binary, hint: "not in LOLBAS mirror" });
+        }
+        return jsonResult({
+          ok: true,
+          found: true,
+          runtime: `${rt.mode}:${rt.host}`,
+          results: rows.map((r) => ({ binary: r.binary, category: r.category, yaml: truncate(r.yaml) })),
+        });
+      } catch (e) {
+        return jsonResult({ ok: false, error: String(e).slice(0, 300) });
       }
-      return jsonResult({
-        ok: true,
-        found: true,
-        runtime: `${rt.mode}:${rt.host}`,
-        results: rows.map((r) => ({ binary: r.binary, category: r.category, yaml: truncate(r.yaml) })),
-      });
     },
   });
 
@@ -281,37 +352,41 @@ export default function piPrivescDbExtension(pi: ExtensionAPI) {
       if (rt.mode === "none") {
         return jsonResult({ ok: false, status: "unavailable", note: "no DB runtime" });
       }
-      const requestedMode = p.mode === "or" ? "or" : "and";
+      try {
+        const requestedMode = p.mode === "or" ? "or" : "and";
       const baseOpts = {
         source: p.source ? String(p.source) : undefined,
         subtree: p.subtree ? String(p.subtree) : undefined,
         limit: p.limit ? Number(p.limit) : undefined,
       };
       let match = buildFtsMatch(String(p.query ?? ""), requestedMode);
-      let rows = (await runQuery(rt, searchSql(match, baseOpts))) as Array<{
+      let rows = (await safeQuery(rt, searchSql(match, baseOpts))) as Array<{
         source: string; path: string; title: string; subtree: string; snip: string;
       }>;
       const { mode: effMode, fellBack } = resolveSearchMode(requestedMode, rows);
       if (fellBack) {
         match = buildFtsMatch(String(p.query ?? ""), "or");
-        rows = (await runQuery(rt, searchSql(match, baseOpts))) as typeof rows;
+        rows = (await safeQuery(rt, searchSql(match, baseOpts))) as typeof rows;
       }
-      return jsonResult({
-        ok: true,
-        query: p.query,
-        match,
-        mode_used: effMode,
-        fell_back_to_or: fellBack,
-        count: rows.length,
-        runtime: `${rt.mode}:${rt.host}`,
-        results: rows.map((r) => ({
-          source: r.source,
-          title: r.title,
-          path: r.path,
-          subtree: r.subtree,
-          snippet: r.snip,
-        })),
-      });
+        return jsonResult({
+          ok: true,
+          query: p.query,
+          match,
+          mode_used: effMode,
+          fell_back_to_or: fellBack,
+          count: rows.length,
+          runtime: `${rt.mode}:${rt.host}`,
+          results: rows.map((r) => ({
+            source: r.source,
+            title: r.title,
+            path: r.path,
+            subtree: r.subtree,
+            snippet: r.snip,
+          })),
+        });
+      } catch (e) {
+        return jsonResult({ ok: false, error: String(e).slice(0, 300) });
+      }
     },
   });
 
@@ -325,8 +400,12 @@ export default function piPrivescDbExtension(pi: ExtensionAPI) {
       if (rt.mode === "none") {
         return jsonResult({ ok: false, status: "unavailable", note: "no DB runtime" });
       }
-      const rows = (await runQuery(rt, statusSql())) as Array<Record<string, string>>;
-      return jsonResult({ ok: true, runtime: `${rt.mode}:${rt.host}`, status: rows[0] ?? null });
+      try {
+        const rows = (await safeQuery(rt, statusSql())) as Array<Record<string, string>>;
+        return jsonResult({ ok: true, runtime: `${rt.mode}:${rt.host}`, status: rows[0] ?? null });
+      } catch (e) {
+        return jsonResult({ ok: false, error: String(e).slice(0, 300) });
+      }
     },
   });
 }

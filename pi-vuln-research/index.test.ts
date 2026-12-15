@@ -2,7 +2,17 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { extractCves, parseNmapXml, pocSearch } from "./index";
+import { extractCves, parseNmapXml, pocSearch, stripAnsi } from "./index";
+
+describe("stripAnsi", () => {
+  it("removes color and erase-line sequences", () => {
+    expect(stripAnsi("\u001b[0;32mApache\u001b[K\u001b[0m httpd")).toBe("Apache httpd");
+    expect(stripAnsi("\u001b[31mred\u001b[39m")).toBe("red");
+  });
+  it("leaves plain text untouched", () => {
+    expect(stripAnsi("linux/local/47923.txt")).toBe("linux/local/47923.txt");
+  });
+});
 
 describe("extractCves", () => {
   const nvdFixture = {
