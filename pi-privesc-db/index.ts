@@ -45,6 +45,20 @@ function shQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+/**
+ * sqlite3 argv: -json output with the busy timeout set via the .timeout
+ * dot-command. NOT via `PRAGMA busy_timeout=5000;` prepended to the SQL —
+ * the CLI echoes the pragma's result row, corrupting the JSON stream
+ * (0-row results turn into [{"timeout":5000}] alone and poison row mapping).
+ */
+export function sqliteArgs(db: string, sql: string): string[] {
+  return ["-json", "-cmd", ".timeout 5000", db, sql];
+}
+
+export function sqliteRemoteCommand(db: string, sql: string): string {
+  return ["sqlite3", ...sqliteArgs(db, sql).map(shQuote)].join(" ");
+}
+
 async function sshAvailable(host: string): Promise<boolean> {
   try {
     const { stdout } = await execFileAsync(
@@ -68,26 +82,69 @@ async function localSqlite(): Promise<boolean> {
 }
 
 async function sshQuery(host: string, sql: string, timeoutMs: number): Promise<unknown[]> {
-  const remote = `sqlite3 -json ${shQuote(DB_REMOTE)} ${shQuote(sql)}`;
+  const remote = sqliteRemoteCommand(DB_REMOTE, sql);
   const { stdout } = await execFileAsync(
     "ssh",
     ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, remote],
     { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
   );
-  const text = stdout.trim();
-  if (!text) return [];
-  return JSON.parse(text);
+  return parseJsonRows(stdout);
+}
+
+/** Run sqlite3 -json against a local DB file (exported for integration tests). */
+export async function querySqliteFile(dbPath: string, sql: string, timeoutMs = 30_000): Promise<unknown[]> {
+  const { stdout } = await execFileAsync("sqlite3", sqliteArgs(dbPath, sql), {
+    timeout: timeoutMs,
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  return parseJsonRows(stdout);
 }
 
 async function localQuery(sql: string, timeoutMs: number): Promise<unknown[]> {
-  const { stdout } = await execFileAsync(
-    "sqlite3",
-    ["-json", DB_LOCAL, sql],
-    { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
-  );
+  return querySqliteFile(DB_LOCAL, sql, timeoutMs);
+}
+
+/** Defensive parse: empty → [], non-array or trailing garbage → []. */
+function firstJsonArray(text: string): unknown[] | null {
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "[") continue;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let j = i; j < text.length; j++) {
+      const ch = text[j];
+      if (esc) { esc = false; continue; }
+      if (ch === "\\") { esc = true; continue; }
+      if (ch === '"') { inStr = !inStr; continue; }
+      if (inStr) continue;
+      if (ch === "[") depth++;
+      else if (ch === "]") {
+        depth--;
+        if (depth === 0) {
+          try {
+            return JSON.parse(text.slice(i, j + 1));
+          } catch {
+            break;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function parseJsonRows(stdout: string): unknown[] {
   const text = stdout.trim();
   if (!text) return [];
-  return JSON.parse(text);
+  try {
+    const parsed = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    // Tolerate stray leading lines (e.g. legacy pragma echoes): take the
+    // first balanced JSON array in the output.
+    const arr = firstJsonArray(text);
+    return Array.isArray(arr) ? arr : [];
+  }
 }
 
 export async function dbRuntime(): Promise<DbRuntime> {
@@ -208,18 +265,14 @@ export function statusSql(): string {
 
 const MAX_TEXT = 12_000;
 
-/** Parallel-safe querying: busy_timeout + one retry on SQLITE_BUSY/locked. */
-export function withBusyTimeout(sql: string): string {
-  return `PRAGMA busy_timeout=5000; ${sql}`;
-}
-
+/** Parallel-safe querying: .timeout via -cmd + one retry on SQLITE_BUSY. */
 export async function safeQuery(
   rt: DbRuntime,
   sql: string,
   attempts = 2,
 ): Promise<unknown[]> {
   try {
-    return await rt.query(withBusyTimeout(sql));
+    return await rt.query(sql);
   } catch (e) {
     const msg = String(e);
     if (attempts > 1 && /locked|busy/i.test(msg)) {
@@ -297,7 +350,7 @@ export default function piPrivescDbExtension(pi: ExtensionAPI) {
           note: resolvedFrom
             ? `GTFOBins lists this under '${resolvedFrom}' (entry covers the version family)`
             : null,
-          results: rows.map((r) => ({ binary: r.binary, yaml: truncate(r.yaml) })),
+          results: rows.map((r) => ({ binary: r?.binary ?? "", yaml: truncate(r?.yaml ?? "") })),
         });
       } catch (e) {
         return jsonResult({ ok: false, error: String(e).slice(0, 300) });
@@ -327,7 +380,7 @@ export default function piPrivescDbExtension(pi: ExtensionAPI) {
           ok: true,
           found: true,
           runtime: `${rt.mode}:${rt.host}`,
-          results: rows.map((r) => ({ binary: r.binary, category: r.category, yaml: truncate(r.yaml) })),
+          results: rows.map((r) => ({ binary: r?.binary ?? "", category: r?.category ?? "", yaml: truncate(r?.yaml ?? "") })),
         });
       } catch (e) {
         return jsonResult({ ok: false, error: String(e).slice(0, 300) });
