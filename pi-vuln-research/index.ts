@@ -331,6 +331,32 @@ export async function pocSearch(cveOrProduct: string, kind: "cve" | "product"): 
     sources.push({ source: "nuclei-templates", status: "unavailable", note: "nuclei not installed on runtime", hits: [] });
   }
 
+  // 3. GitHub PoC repositories via gh (needs gh auth on the tool runtime)
+  if (rt.mode !== "none" && (await rt.has("gh"))) {
+    try {
+      const { stdout } = await rt.run(
+        ["gh", "search", "repos", cveOrProduct, "--limit", "10", "--json", "fullName,description"],
+        30_000,
+      );
+      let hits: string[] = [];
+      try {
+        const arr = JSON.parse(stdout) as Array<{ fullName?: string; description?: string }>;
+        if (Array.isArray(arr)) {
+          hits = arr.map((j) =>
+            `${j.fullName ?? "?"}${j.description ? ` — ${String(j.description).slice(0, 100)}` : ""}`,
+          );
+        }
+      } catch {
+        hits = stdout.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => l.slice(0, 140));
+      }
+      sources.push({ source: "github", status: hits.length ? "ok" : "empty", hits: hits.slice(0, 15) });
+    } catch (e) {
+      sources.push({ source: "github", status: "error", note: String(e).slice(0, 200), hits: [] });
+    }
+  } else if (rt.mode !== "none") {
+    sources.push({ source: "github", status: "unavailable", note: "gh not installed on runtime", hits: [] });
+  }
+
   return { runtime: `${rt.mode}${rt.mode === "ssh" ? `:${rt.host}` : ""}`, sources };
 }
 
