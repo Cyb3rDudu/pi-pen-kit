@@ -165,6 +165,20 @@ export function searchSql(
   );
 }
 
+/**
+ * Decide the effective search mode. AND is strict by design; when a multi-term
+ * AND query returns nothing we fall back to OR once (reporting mode_used) so
+ * long queries degrade gracefully instead of returning empty.
+ */
+export function resolveSearchMode(
+  requested: "and" | "or",
+  rows: unknown[],
+): { mode: "and" | "or"; fellBack: boolean } {
+  if (requested === "or") return { mode: "or", fellBack: false };
+  if (rows.length > 0) return { mode: "and", fellBack: false };
+  return { mode: "or", fellBack: true };
+}
+
 export function statusSql(): string {
   return (
     `SELECT (SELECT count(*) FROM gtfobins) AS gtfobins, ` +
@@ -258,7 +272,7 @@ export default function piPrivescDbExtension(pi: ExtensionAPI) {
     parameters: Type.Object({
       query: Type.String({ description: "Search terms, e.g. 'SSTI bypass', 'AD cs privilege'" }),
       source: Type.Optional(Type.String({ description: "comma-separated sources: hacktricks,hacktricks-cloud,pata,wstg (default: all)" })),
-      subtree: Type.Optional(Type.String({ description: "path prefix filter, e.g. 'web security' or 'ad'" })),
+      subtree: Type.Optional(Type.String({ description: "path prefix filter at any depth, e.g. 'src/windows-hardening' or 'web security' (matches the subtree field of results)" })),
       mode: Type.Optional(Type.String({ description: "and (default, precise) or or (broad)" })),
       limit: Type.Optional(Type.Number({ description: "max results (default 6, max 20)" })),
     }),
@@ -267,17 +281,27 @@ export default function piPrivescDbExtension(pi: ExtensionAPI) {
       if (rt.mode === "none") {
         return jsonResult({ ok: false, status: "unavailable", note: "no DB runtime" });
       }
-      const match = buildFtsMatch(String(p.query ?? ""), p.mode === "or" ? "or" : "and");
-      const sql = searchSql(match, {
+      const requestedMode = p.mode === "or" ? "or" : "and";
+      const baseOpts = {
         source: p.source ? String(p.source) : undefined,
         subtree: p.subtree ? String(p.subtree) : undefined,
         limit: p.limit ? Number(p.limit) : undefined,
-      });
-      const rows = (await runQuery(rt, sql)) as Array<{ source: string; path: string; title: string; subtree: string; snip: string }>;
+      };
+      let match = buildFtsMatch(String(p.query ?? ""), requestedMode);
+      let rows = (await runQuery(rt, searchSql(match, baseOpts))) as Array<{
+        source: string; path: string; title: string; subtree: string; snip: string;
+      }>;
+      const { mode: effMode, fellBack } = resolveSearchMode(requestedMode, rows);
+      if (fellBack) {
+        match = buildFtsMatch(String(p.query ?? ""), "or");
+        rows = (await runQuery(rt, searchSql(match, baseOpts))) as typeof rows;
+      }
       return jsonResult({
         ok: true,
         query: p.query,
         match,
+        mode_used: effMode,
+        fell_back_to_or: fellBack,
         count: rows.length,
         runtime: `${rt.mode}:${rt.host}`,
         results: rows.map((r) => ({

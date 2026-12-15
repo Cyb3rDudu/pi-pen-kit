@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sqlString, gtfoSql, lolbasSql, buildFtsMatch, searchSql, statusSql } from "./index";
+import { sqlString, gtfoSql, lolbasSql, buildFtsMatch, searchSql, statusSql, resolveSearchMode } from "./index";
 
 describe("sql builders", () => {
   it("escapes single quotes in string literals", () => {
@@ -72,5 +72,17 @@ describe("statusSql", () => {
     expect(sql).toContain("lolbas");
     expect(sql).toContain("sections");
     expect(sql).toContain("import_meta");
+  });
+});
+
+describe("resolveSearchMode", () => {
+  it("keeps AND when it returned rows", () => {
+    expect(resolveSearchMode("and", [{ x: 1 }])).toEqual({ mode: "and", fellBack: false });
+  });
+  it("falls back to OR when AND returned nothing", () => {
+    expect(resolveSearchMode("and", [])).toEqual({ mode: "or", fellBack: true });
+  });
+  it("never touches an explicit OR request", () => {
+    expect(resolveSearchMode("or", [])).toEqual({ mode: "or", fellBack: false });
   });
 });
