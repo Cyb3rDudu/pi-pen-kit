@@ -1,0 +1,36 @@
+{
+  "name": "htb-embargo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pi extension enforcing a spoiler embargo on HTB engagements — blocks writeup/walkthrough/solution web searches until flags are captured",
+  "license": "MIT",
+  "author": "Cyb3rDudu",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "keywords": [
+    "pi-extension",
+    "pi-coding-agent",
+    "htb",
+    "pentest",
+    "spoiler-embargo"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Cyb3rDudu/pi-pen-kit.git"
+  },
+  "devDependencies": {
+    "typebox": "^1.1.38",
+    "vitest": "^4.1.7"
+  }
+}
