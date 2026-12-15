@@ -1,0 +1,38 @@
+{
+  "name": "pi-privesc-db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pi extension for local privesc knowledge lookups: GTFOBins, LOLBAS, HackTricks (free+cloud), PayloadsAllTheThings, OWASP WSTG — backed by a SQLite FTS5 DB on the tool runtime",
+  "license": "MIT",
+  "author": "Cyb3rDudu",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "keywords": [
+    "pi-extension",
+    "pi-coding-agent",
+    "privilege-escalation",
+    "gtfobins",
+    "lolbas",
+    "hacktricks",
+    "pentest"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Cyb3rDudu/pi-pen-kit.git"
+  },
+  "devDependencies": {
+    "typebox": "^1.1.38",
+    "vitest": "^4.1.7"
+  }
+}

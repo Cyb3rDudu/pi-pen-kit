@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import { sqlString, gtfoSql, lolbasSql, buildFtsMatch, searchSql, statusSql } from "./index";
+
+describe("sql builders", () => {
+  it("escapes single quotes in string literals", () => {
+    expect(sqlString("o'brien")).toBe("'o''brien'");
+  });
+
+  it("gtfoSql matches case-insensitively", () => {
+    const sql = gtfoSql("SCP");
+    expect(sql).toContain("lower(binary)=lower('SCP')");
+    expect(sql).toContain("FROM gtfobins");
+  });
+
+  it("lolbasSql strips .exe and prefix-matches", () => {
+    const sql = lolbasSql("certutil.exe");
+    expect(sql).toContain("LIKE lower('certutil%')");
+    expect(sql).toContain("FROM lolbas");
+  });
+});
+
+describe("buildFtsMatch", () => {
+  it("quotes tokens and AND-joins by default", () => {
+    expect(buildFtsMatch("SSTI bypass")).toBe('"SSTI" AND "bypass"');
+  });
+
+  it("OR-joins in or-mode", () => {
+    expect(buildFtsMatch("waf bypass", "or")).toBe('"waf" OR "bypass"');
+  });
+
+  it("strips FTS5-breaking double quotes but keeps everything else", () => {
+    const m = buildFtsMatch('foo"bar (baz)');
+    expect(m).toBe('"foobar" AND "(baz)"');
+    expect(() => buildFtsMatch('a"b""c')).not.toThrow();
+  });
+
+  it("handles empty and symbol-only queries", () => {
+    expect(buildFtsMatch("")).toBe('""');
+    expect(buildFtsMatch("!!! ???")).toBe('""');
+  });
+
+  it("keeps german umlauts", () => {
+    expect(buildFtsMatch("Privilégier")).toBe('"Privilégier"');
+  });
+});
+
+describe("searchSql", () => {
+  it("builds ranked query with snippet", () => {
+    const sql = searchSql('"SSTI" AND "bypass"');
+    expect(sql).toContain("bm25(sections_fts)");
+    expect(sql).toContain("snippet(sections_fts");
+    expect(sql).toContain("LIMIT 6");
+  });
+
+  it("applies source and subtree filters", () => {
+    const sql = searchSql('"x"', { source: "hacktricks,pata", subtree: "web security", limit: 3 });
+    expect(sql).toContain("s.source IN ('hacktricks', 'pata')");
+    expect(sql).toContain("s.subtree LIKE 'web security%'");
+    expect(sql).toContain("LIMIT 3");
+  });
+
+  it("clamps limit", () => {
+    expect(searchSql('"x"', { limit: 999 })).toContain("LIMIT 20");
+    expect(searchSql('"x"', { limit: 0 })).toContain("LIMIT 1");
+  });
+});
+
+describe("statusSql", () => {
+  it("covers all tables and meta", () => {
+    const sql = statusSql();
+    expect(sql).toContain("gtfobins");
+    expect(sql).toContain("lolbas");
+    expect(sql).toContain("sections");
+    expect(sql).toContain("import_meta");
+  });
+});
