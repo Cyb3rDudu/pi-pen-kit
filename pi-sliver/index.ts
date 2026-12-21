@@ -93,7 +93,12 @@ function subscribeEvents(c: SliverClient) {
   try {
     eventSub?.unsubscribe();
   } catch {}
-  const sub = c.event$.subscribe((event: any) => {
+  // Error handler is mandatory: when the VM/tunnel drops, the gRPC stream
+  // errors (code 14). Without this callback RxJS rethrows async and kills
+  // the whole agent (uncaughtException). A dropped event stream is expected;
+  // the next tool call reconnects via getClient().
+  const sub = c.event$.subscribe({
+    next: (event: any) => {
     if (!uiRef) return;
     const t: string = event?.EventType ?? "";
     try {
@@ -118,6 +123,12 @@ function subscribeEvents(c: SliverClient) {
         uiRef.notify(`[sliver] job #${event.Job.ID} stopped`, "info");
       }
     } catch {}
+    },
+    error: () => {
+      // Stream died (VM off, tunnel dropped). Stay quiet — reconnection is
+      // handled lazily by the next tool call.
+      eventSub = undefined;
+    },
   });
   eventSub = sub as unknown as { unsubscribe: () => void };
 }
