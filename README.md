@@ -9,6 +9,10 @@
   Pentesting and red-team tooling built on top of the <a href="https://pi.dev/">Pi</a> coding agent.
 </p>
 
+<p align="center">
+  <a href="https://huggingface.co/Cyb3rDudu/cyb3r">cyb3r model card</a>
+</p>
+
 ---
 
 ## What's inside
