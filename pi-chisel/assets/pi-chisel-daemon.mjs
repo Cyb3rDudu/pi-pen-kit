@@ -243,11 +243,16 @@ function loadToken() {
 const CHISEL_AUTH_USER = "chisel";
 
 function authFileFor(serverId) {
-  // chisel --auth-file is line-based `user:password` (htpasswd-style),
-  // NOT a bare token — a mismatch here silently rejects every client.
+  // chisel 1.10+ --authfile is a users.json: {"<user:pass>": ["<addr-regex>", ...]}.
+  // This replaced the old htpasswd-style --auth-file; a wrong format here
+  // makes the server refuse to start (unknown flag) or rejects every client.
   mkdirSync(AUTH_DIR, { recursive: true });
-  const p = join(AUTH_DIR, `server-${serverId}.auth`);
-  writeFileSync(p, `${CHISEL_AUTH_USER}:${authToken}\n`, { mode: 0o600 });
+  const p = join(AUTH_DIR, `server-${serverId}.auth.json`);
+  writeFileSync(
+    p,
+    JSON.stringify({ [`${CHISEL_AUTH_USER}:${authToken}`]: [""] }, null, 2) + "\n",
+    { mode: 0o600 },
+  );
   return p;
 }
 
@@ -317,7 +322,7 @@ function startServer({ port, reverse = true, socks5 = false, auth = true, bin, l
   if (socks5) args.push("--socks5");
   args.push("-v");
   const useAuth = auth !== false;
-  if (useAuth) args.push("--auth-file", authFileFor(id));
+  if (useAuth) args.push("--authfile", authFileFor(id));
 
   const record = spawnManaged("server", id, bin || CHISEL_BIN, args, logPath, {
     port,
@@ -501,7 +506,7 @@ function serverSummary(s) {
     reverse: s.reverse,
     socks5: s.socks5,
     auth: s.auth,
-    // What a client must pass to satisfy --auth-file: `--auth user:pass`.
+    // What a client must pass to satisfy --authfile: `--auth user:pass`.
     client_auth: s.auth ? `${CHISEL_AUTH_USER}:${authToken}` : undefined,
     label: s.label,
     source: s.source,
