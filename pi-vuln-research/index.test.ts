@@ -120,7 +120,7 @@ describe("pocSearch degradation", () => {
   const origCache = process.env.PI_VULN_CACHE_DIR;
 
   beforeEach(() => {
-    // No remote runtime; halo has no local searchsploit/nuclei either,
+    // No remote runtime; the agent host has no local searchsploit/nuclei either,
     // so every source must degrade to "unavailable" instead of throwing.
     process.env.PI_VULN_TOOLS_HOST = "";
     process.env.PI_VULN_CACHE_DIR = mkdtempSync(join(tmpdir(), "pi-vuln-test-"));

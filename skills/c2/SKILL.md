@@ -213,22 +213,21 @@ msf_session_command(session_id=1, command="getuid")
 
 ### ⚠️ Uploads + output capture — die zwei Fallen
 
-**`msf_session_upload` / `sliver_upload`: `local_path` wird auf KALI aufgelöst.**
-Dein bash läuft auf halo — ein halo-Pfad (`/tmp/x`, `/home/dudu/x`) existiert
-für die Tools nicht. Und das Tool kann je nach Fehler `result: success`
-melden, obwohl der Upload intern mit *No such file* scheiterte → **verdeckter
-Fehlreport**. Deshalb:
+**`msf_session_upload` / `sliver_upload`: `local_path` wird auf der attack box
+aufgelöst, nicht auf dem operator host.** Dein bash läuft auf dem
+operator host; ein Pfad dort (`/tmp/x`) existiert für die Tools nicht. Und das
+Tool kann je nach Fehler `result: success` melden, obwohl der Upload intern mit
+*No such file* scheiterte → **verdeckter Fehlreport**. Deshalb:
 
-1. Datei erst nach KALI bringen: `ssh kali-halo` (oder Shared Folder:
-   `/mnt/halo` auf kali = `/home/dudu/shared/kali` auf halo).
-2. Den **KALI-Pfad** als `local_path` übergeben.
+1. Datei erst auf die Attack Box bringen (per SSH oder Shared Folder — die
+   konkreten Host-/Pfad-Namen stehen in `pt-environment`).
+2. Den **Pfad auf der Attack Box** als `local_path` übergeben.
 3. Erfolg am Target nachprüfen: `ls -l /tmp/x` / `cat` im Session-Kommando —
    nie dem Tool-Ergebnis allein trauen.
 
 ```bash
-# Datei liegt auf halo unter /home/dudu/shared/kali/tool.bin
-ssh kali-halo 'ls -l /mnt/halo/tool.bin'          # KALI-Pfad = /mnt/halo/tool.bin
-msf_session_upload(session_id=1, local_path="/mnt/halo/tool.bin", remote_path="/tmp/tool.bin")
+# Datei liegt auf der Attack Box (Pfad = was die Tools sehen):
+msf_session_upload(session_id=1, local_path="<attack-box-path>/tool.bin", remote_path="/tmp/tool.bin")
 msf_session_command(session_id=1, command="ls -l /tmp/tool.bin")   # verify on target
 ```
 

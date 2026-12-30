@@ -24,9 +24,9 @@ const SOCKET_OVERRIDE = process.env.PI_NETCAT_SOCKET?.trim();
 const SOCKET_PATH = SOCKET_OVERRIDE || DEFAULT_SOCKET;
 // PI_NETCAT_DAEMON=host:port points at a managed, possibly remote daemon,
 // e.g. an SSH-forwarded TCP port whose far end is the pi-nc-daemon unix
-// socket on kali-halo. In managed mode (daemon address or explicit socket
+// socket on the attack box. In managed mode (daemon address or explicit socket
 // override) the extension never silently spawns a local daemon: an
-// unreachable daemon stays an error instead of moving listeners to halo.
+// unreachable daemon stays an error instead of moving listeners locally.
 const DAEMON_ADDR = process.env.PI_NETCAT_DAEMON?.trim();
 const MANAGED_DAEMON = !!DAEMON_ADDR || !!SOCKET_OVERRIDE;
 
