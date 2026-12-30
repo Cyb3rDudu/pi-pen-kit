@@ -284,6 +284,32 @@ describe("daemon integration", () => {
     expect(stop.ok).toBe(true);
   });
 
+  it("starts a managed client process on the daemon host and lists it", async () => {
+    const res = await request("client_start", {
+      dest: "http://10.0.0.9:9999",
+      tunnels: ["R:28010:10.0.0.5:389"],
+      label: "outbound-test",
+    });
+    expect(res.ok).toBe(true);
+    expect(res.client.id).toMatch(/^cl\d+$/);
+    expect(res.client.running).toBe(true);
+    expect(res.client.tunnels).toEqual(["R:28010:10.0.0.5:389"]);
+
+    const list = await request("managed_clients");
+    expect(list.clients.find((c: any) => c.id === res.client.id)).toBeTruthy();
+
+    const stop = await request("client_stop", { client_id: res.client.id });
+    expect(stop.ok).toBe(true);
+  });
+
+  it("rejects a client start without tunnels or dest", async () => {
+    const noTunnels = await request("client_start", { dest: "http://h:1", tunnels: [] });
+    expect(noTunnels.ok).toBe(false);
+    expect(noTunnels.error).toMatch(/tunnels is required/);
+    const noDest = await request("client_start", { dest: "", tunnels: ["R:socks"] });
+    expect(noDest.ok).toBe(false);
+  });
+
   it("rejects duplicate ports", async () => {
     const a = await request("server_start", { port: 31338 });
     expect(a.ok).toBe(true);

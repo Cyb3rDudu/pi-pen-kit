@@ -24,6 +24,17 @@ chisel_probe        ◀──  TCP health check of local ports
 nxc ldap://localhost:3891 ──▶ R:3891 ──▶ DC01:389
 ```
 
+**Both directions, endpoint always kali.** chisel has two sides and the
+extension supports both with kali as the end where your tools run:
+
+- **kali as chisel SERVER** — `chisel_serve` (reverse mode). You are the server;
+  a box runs the client and its `R:` ports become listeners on kali.
+- **kali as chisel CLIENT** — `chisel_client_start`. A chisel server exists
+  elsewhere (box, VPS); kali dials it and the `R:` ports become listeners on
+  kali. Useful when you want to reach a far side through an existing server.
+
+In both cases `nxc`/`impacket`/etc. run **on kali** against localhost ports.
+
 Three planes, mirroring the kit's existing topology:
 
 | Plane | Where | Transport |
@@ -78,7 +89,9 @@ and `curl` on the box.
 | Tool | Purpose |
 |---|---|
 | `chisel_info` | Daemon status, control channel, shim dir |
-| `chisel_serve` | Start a managed `chisel server --reverse` on the broker host |
+| `chisel_serve` | Start a managed `chisel server --reverse` on the broker host (kali = SERVER; boxes connect) |
+| `chisel_client_start` | Start a managed `chisel client` on the broker host (kali = CLIENT dialing a remote chisel server; R: ports become local listeners on kali) |
+| `chisel_client_list` / `chisel_client_stop` | List / stop managed clients on kali |
 | `chisel_servers` / `chisel_serve_stop` | List / stop servers |
 | `chisel_connect` | Build the exact one-shot client command for the box (`mode=command`) or pre-register a manual one (`mode=note`) |
 | `chisel_tunnels` | Tunnel registry, `probe: true` TCP-checks each local port |

@@ -78,6 +78,8 @@ const servers = new Map();
 const adopted = new Map();
 /** @type {Map<string, object>} registered clients + their tunnel maps */
 const clients = new Map();
+/** @type {Map<string, object>} daemon-managed chisel client processes (kali dials out) */
+const managedClients = new Map();
 
 const events = [];
 let nextCursor = 1;
@@ -104,6 +106,7 @@ function saveState() {
       servers: [...servers.values()].map(toJson),
       adopted: [...adopted.values()].map(toJson),
       clients: [...clients.values()].map(toJson),
+      managed_clients: [...managedClients.values()].map(toJson),
     };
     writeFileSync(STATE_FILE, `${JSON.stringify(data, null, 2)}\n`);
   } catch {
@@ -162,6 +165,16 @@ function loadState() {
   for (const c of data.clients || []) {
     clients.set(String(c.id), c);
     const n = Number(String(c.id).slice(1));
+    if (Number.isFinite(n) && n >= nextClient) nextClient = n + 1;
+  }
+  for (const c of data.managed_clients || []) {
+    managedClients.set(String(c.id), c);
+    if (pidAlive(c.pid) && procIsChisel(c.pid)) {
+      emitEvent("client_adopted", { client_id: c.id, pid: c.pid });
+    } else {
+      c.exited_at = c.exited_at || now();
+    }
+    const n = Number(/^cl(\d+)$/.exec(String(c.id))?.[1]);
     if (Number.isFinite(n) && n >= nextClient) nextClient = n + 1;
   }
 }
@@ -246,6 +259,46 @@ function logPathFor(kind, id) {
   return join(LOG_DIR, `${kind}-${id}.log`);
 }
 
+function spawnManaged(kind, id, bin, args, logPath, extra) {
+  let child;
+  let logFd;
+  try {
+    logFd = openSync(logPath, "a");
+    child = spawn(bin, args, {
+      detached: true,
+      stdio: ["ignore", logFd, logFd],
+      env: process.env,
+    });
+  } catch (e) {
+    throw new Error(`failed to spawn ${bin}: ${e?.message || e}`);
+  } finally {
+    // The child holds its own dup of the fd; the daemon copy can close.
+    if (logFd !== undefined) {
+      try {
+        closeSync(logFd);
+      } catch {}
+    }
+  }
+  const record = {
+    id,
+    log_path: logPath,
+    started_at: now(),
+    pid: child.pid,
+    exited_at: undefined,
+    chisel_bin: bin,
+    ...extra,
+  };
+  child.on("exit", (code, sig) => {
+    record.exited_at = now();
+    record.exit_code = code;
+    record.exit_signal = sig;
+    emitEvent(`${kind}_exited`, { [`${kind}_id`]: id, pid: record.pid, code, signal: sig });
+    saveStateSoon();
+  });
+  child.unref();
+  return record;
+}
+
 function startServer({ port, reverse = true, socks5 = false, auth = true, bin, label = "" }) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`invalid port: ${port}`);
@@ -266,55 +319,69 @@ function startServer({ port, reverse = true, socks5 = false, auth = true, bin, l
   const useAuth = auth !== false;
   if (useAuth) args.push("--auth-file", authFileFor(id));
 
-  const record = {
-    id,
+  const record = spawnManaged("server", id, bin || CHISEL_BIN, args, logPath, {
     port,
     reverse: reverse !== false,
     socks5: !!socks5,
     auth: useAuth,
     label,
     source: "pi-tool",
-    log_path: logPath,
-    started_at: now(),
-    pid: undefined,
-    exited_at: undefined,
-    chisel_bin: bin || CHISEL_BIN,
-  };
-
-  let child;
-  let logFd;
-  try {
-    logFd = openSync(logPath, "a");
-    child = spawn(record.chisel_bin, args, {
-      detached: true,
-      stdio: ["ignore", logFd, logFd],
-      env: process.env,
-    });
-  } catch (e) {
-    throw new Error(`failed to spawn ${record.chisel_bin}: ${e?.message || e}`);
-  } finally {
-    // The child holds its own dup of the fd; the daemon copy can close.
-    if (logFd !== undefined) {
-      try {
-        closeSync(logFd);
-      } catch {}
-    }
-  }
-
-  record.pid = child.pid;
-  child.on("exit", (code, sig) => {
-    record.exited_at = now();
-    record.exit_code = code;
-    record.exit_signal = sig;
-    emitEvent("server_exited", { server_id: id, pid: record.pid, code, signal: sig });
-    saveStateSoon();
   });
-  child.unref();
-
   servers.set(id, record);
   emitEvent("server_started", { server_id: id, port, pid: record.pid });
   saveStateSoon();
   return serverSummary(record);
+}
+
+/**
+ * Start a chisel CLIENT process on the daemon host (kali). The daemon host
+ * dials a remote chisel SERVER and the tunnel specs' R: ports become local
+ * listeners on kali (chisel semantics: R: is where the client dialed FROM).
+ * This is the symmetric case of startServer: still "endpoint kali", but the
+ * direction is outbound — e.g. kali reaching an internal net through a
+ * chisel server already deployed elsewhere.
+ */
+function startClient({ dest, tunnels = [], auth, bin, label = "", socks5 = false }) {
+  if (!dest || typeof dest !== "string") throw new Error("dest is required for a client");
+  if (!Array.isArray(tunnels) || tunnels.length === 0) {
+    throw new Error("tunnels is required (e.g. [\"R:3891:10.0.0.5:389\"] or [\"R:socks\"])");
+  }
+  const id = `cl${nextClient++}`;
+  const logPath = logPathFor("client", id);
+  mkdirSync(LOG_DIR, { recursive: true });
+
+  const args = ["client", String(dest)];
+  if (socks5) args.push("--socks5");
+  if (auth) args.push("--auth", String(auth));
+  args.push("-v", ...tunnels.map(String));
+
+  const record = spawnManaged("client", id, bin || CHISEL_BIN, args, logPath, {
+    dest: String(dest),
+    tunnels: tunnels.map(String),
+    label,
+    source: "pi-tool",
+    auth: auth ? true : false,
+  });
+  managedClients.set(id, record);
+  emitEvent("client_started", { client_id: id, dest: record.dest, tunnels: record.tunnels });
+  saveStateSoon();
+  return managedClientSummary(record);
+}
+
+function managedClientSummary(c) {
+  return {
+    id: c.id,
+    dest: c.dest,
+    tunnels: c.tunnels,
+    label: c.label,
+    source: c.source,
+    pid: c.pid,
+    started_at: c.started_at,
+    exited_at: c.exited_at,
+    exit_code: c.exit_code,
+    log_path: c.log_path,
+    running: !c.exited_at && pidAlive(c.pid),
+  };
 }
 
 function readTail(path, maxBytes = MAX_LOG_BYTES) {
@@ -480,6 +547,15 @@ function recordKind(kind) {
   return kind === "server" || kind === "client" ? kind : undefined;
 }
 
+function recordLogPath(req, kind) {
+  if (!kind || !req.id) return undefined;
+  let rec;
+  if (kind === "server") rec = servers.get(String(req.id));
+  else if (kind === "client") rec = managedClients.get(String(req.id)) || adopted.get(String(req.id));
+  if (!rec) throw new Error(`unknown ${kind}: ${req.id}`);
+  return rec.log_path;
+}
+
 async function handle(req) {
   switch (req.action) {
     case "info":
@@ -492,6 +568,7 @@ async function handle(req) {
         chisel_bin: CHISEL_BIN,
         servers: servers.size,
         clients: clients.size,
+        managed_clients: managedClients.size,
         client_ttl_ms: CLIENT_TTL_MS,
         state_file: STATE_FILE,
         log_dir: LOG_DIR,
@@ -505,6 +582,18 @@ async function handle(req) {
     // ---- servers ----
     case "server_start":
       return { ok: true, server: startServer(req) };
+    case "client_start":
+      return { ok: true, client: startClient(req) };
+    case "managed_clients":
+      return { ok: true, clients: [...managedClients.values()].map(managedClientSummary) };
+    case "client_stop": {
+      const rec = managedClients.get(String(req.client_id));
+      if (!rec) throw new Error(`unknown managed client: ${req.client_id}`);
+      const res = stopProcess(rec, { force: req.force === true });
+      emitEvent("client_stopped", { client_id: rec.id, pid: rec.pid });
+      saveStateSoon();
+      return { ok: true, ...res, client: managedClientSummary(rec) };
+    }
     case "servers":
       return { ok: true, servers: [...servers.values()].map(serverSummary) };
     case "server_stop": {
@@ -517,13 +606,8 @@ async function handle(req) {
     }
     case "logs": {
       const kind = recordKind(req.kind);
-      let path = req.path;
-      if (!path && kind && req.id) {
-        const rec = kind === "server" ? servers.get(String(req.id)) : adopted.get(String(req.id));
-        if (!rec) throw new Error(`unknown ${kind}: ${req.id}`);
-        path = rec.log_path;
-      }
-      if (!path) throw new Error("logs: need id (server/adopted) or explicit path");
+      const path = req.path || recordLogPath(req, kind);
+      if (!path) throw new Error("logs: need id (server/client) or explicit path");
       return { ok: true, ...readTail(path, req.max_bytes || MAX_LOG_BYTES) };
     }
 

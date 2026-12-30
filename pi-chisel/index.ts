@@ -364,6 +364,78 @@ export default function piChiselExtension(pi: ExtensionAPI) {
     },
   });
 
+  // ---- Managed clients on kali (outbound direction) -------------------------
+
+  pi.registerTool({
+    name: "chisel_client_start",
+    label: "Chisel: start client on kali",
+    description:
+      "Start a chisel CLIENT process on the daemon host (kali). Outbound direction: kali dials a remote chisel SERVER; the tunnels' R: ports become local listeners ON KALI, so tools running on kali reach the far side. Use this when the chisel server already exists elsewhere (a box, a VPS) and kali should be the dialing side. The symmetric alternative to chisel_serve (which makes kali the SERVER).",
+    parameters: Type.Object({
+      dest: Type.String({ description: "Remote chisel server URL, e.g. http://10.129.x.x:9999" }),
+      tunnels: Type.Array(Type.String(), {
+        description: 'Tunnel specs, e.g. ["R:3891:10.0.0.5:389"] or ["R:socks"]; R: ports turn into listeners on kali',
+        minItems: 1,
+      }),
+      auth: Type.Optional(Type.String({ description: "Remote server auth user:pass, if the server requires it" })),
+      socks5: Type.Optional(Type.Boolean({ description: "Enable SOCKS5 (R:socks tunnels)", default: false })),
+      label: Type.Optional(Type.String({ description: "Human label" })),
+      binary: Type.Optional(Type.String({ description: "chisel binary path on kali", default: "chisel" })),
+    }),
+    async execute(_id, p) {
+      try {
+        for (const spec of p.tunnels) {
+          if (!parseTunnelSpec(spec)) {
+            throw new Error(`invalid tunnel spec: ${spec} (want R|L:port:host:port or R:socks)`);
+          }
+        }
+        return jsonResult(
+          await daemonRequest("client_start", {
+            dest: p.dest,
+            tunnels: p.tunnels,
+            auth: p.auth ?? "",
+            socks5: p.socks5 ?? false,
+            label: p.label ?? "",
+            bin: p.binary ?? undefined,
+          }),
+        );
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "chisel_client_list",
+    label: "Chisel: managed clients",
+    description: "List chisel CLIENT processes managed on the daemon host (kali dialing out), with liveness and log paths.",
+    parameters: Type.Object({}),
+    async execute() {
+      try {
+        return jsonResult(await daemonRequest("managed_clients"));
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "chisel_client_stop",
+    label: "Chisel: stop managed client",
+    description: "Stop a managed chisel client process on the daemon host (kills its local R: listeners).",
+    parameters: Type.Object({
+      client_id: Type.String({ description: "Managed client ID (cl…) from chisel_client_list" }),
+      force: Type.Optional(Type.Boolean({ description: "SIGKILL instead of SIGTERM", default: false })),
+    }),
+    async execute(_id, p) {
+      try {
+        return jsonResult(await daemonRequest("client_stop", { client_id: p.client_id, force: p.force ?? false }));
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  });
+
   // ---- Connect generator + registry -----------------------------------------
 
   pi.registerTool({
@@ -578,6 +650,7 @@ export default function piChiselExtension(pi: ExtensionAPI) {
           const info = await daemonRequest<{
             servers?: number;
             clients?: number;
+            managed_clients?: number;
             control_bind?: string | null;
             control_port?: number | null;
             state_file?: string;
@@ -586,7 +659,7 @@ export default function piChiselExtension(pi: ExtensionAPI) {
             [
               `pi-chisel: daemon reachable`,
               MANAGED_DAEMON ? `managed daemon: ${DAEMON_ADDR || SOCKET_PATH}` : `local daemon: ${SOCKET_PATH}`,
-              `servers: ${info.servers ?? "?"}, clients: ${info.clients ?? "?"}`,
+              `servers: ${info.servers ?? "?"}, clients: ${info.clients ?? "?"}, managed clients: ${info.managed_clients ?? "?"}`,
               info.control_bind
                 ? `control: listening on ${info.control_bind}:${info.control_port ?? 14442} (URL derived per chisel_connect from dest host)`
                 : "control: <not bound (boxes cannot register)>",
