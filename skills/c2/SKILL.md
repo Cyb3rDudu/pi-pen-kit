@@ -211,6 +211,43 @@ msf_session_command(session_id=1, command="getuid")
 - `msf_generate_payload` auto-saves to `MSF_DOWNLOAD_DIR` (default: `$TMPDIR/pi-metasploit`)
 - `msf_session_command` works for both shell and meterpreter sessions (auto-detects type)
 
+### ⚠️ Uploads + output capture — die zwei Fallen
+
+**`msf_session_upload` / `sliver_upload`: `local_path` wird auf KALI aufgelöst.**
+Dein bash läuft auf halo — ein halo-Pfad (`/tmp/x`, `/home/dudu/x`) existiert
+für die Tools nicht. Und das Tool kann je nach Fehler `result: success`
+melden, obwohl der Upload intern mit *No such file* scheiterte → **verdeckter
+Fehlreport**. Deshalb:
+
+1. Datei erst nach KALI bringen: `ssh kali-halo` (oder Shared Folder:
+   `/mnt/halo` auf kali = `/home/dudu/shared/kali` auf halo).
+2. Den **KALI-Pfad** als `local_path` übergeben.
+3. Erfolg am Target nachprüfen: `ls -l /tmp/x` / `cat` im Session-Kommando —
+   nie dem Tool-Ergebnis allein trauen.
+
+```bash
+# Datei liegt auf halo unter /home/dudu/shared/kali/tool.bin
+ssh kali-halo 'ls -l /mnt/halo/tool.bin'          # KALI-Pfad = /mnt/halo/tool.bin
+msf_session_upload(session_id=1, local_path="/mnt/halo/tool.bin", remote_path="/tmp/tool.bin")
+msf_session_command(session_id=1, command="ls -l /tmp/tool.bin")   # verify on target
+```
+
+**Linux-Target: Output sauber holen (Meterpreter ist kein Shell).**
+`run /bin/sh -c '…'` in einer Meterpreter-Session lässt Meterpreter die
+Binary als **ERB-Resource** parsen → ELF-Müll im Session-Output. Richtig:
+
+```
+execute -f <prog> -a "<args>"     # → "Process N created" (kein stdout)
+# Output holen: Script/Datei auf dem Target schreiben, dann cat / read_file
+execute -f /bin/sh -a "-c 'id > /tmp/out'"; cat /tmp/out
+# oder: shell   (wechselt in eine echte Shell), dann normale POSIX-Befehle
+```
+
+`msf_session_command` hat selbst einen Soft-Advisory (`run /bin/sh`,
+Shell-Konstrukte auf Meterpreter) und einen Hard-Detector (ERB-/Parse-Müll
+→ strukturierter Fehler statt Roh-Dump). Der Hinweis ist kein Erfolg — er
+heißt: Kommando war falsch gebaut.
+
 ---
 
 ## pi-sliver Quick Reference
