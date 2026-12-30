@@ -128,6 +128,18 @@ describe("buildRemoteClientCommand", () => {
     expect(cmd.endsWith("& echo $!' >/dev/null 2>&1")).toBe(true);
   });
 
+  it("adds --auth on the client line when auth is set (not inside tunnels)", () => {
+    const cmd = buildRemoteClientCommand({ ...base, auth: "chisel:8685abc" });
+    expect(cmd).toContain("chisel client --auth chisel:8685abc http://10.10.15.211:9999 R:3891:192.168.100.1:389");
+    // --auth must NOT leak into the register payload tunnels list
+    expect(cmd).not.toContain('"--auth ');
+  });
+
+  it("omits --auth when no auth is set", () => {
+    const cmd = buildRemoteClientCommand(base);
+    expect(cmd).not.toContain("--auth");
+  });
+
   it("is parseable by our own parser after real shell unquoting", () => {
     const cmd = buildRemoteClientCommand(base);
     // Extract the sh -c payload and let the shell expand the nested POSIX

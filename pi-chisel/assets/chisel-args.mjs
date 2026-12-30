@@ -213,11 +213,17 @@ export function parseTunnelSpec(spec) {
  * backgrounded chisel (tunnel works, registry does not learn about it —
  * `chisel_connect` mode=note exists for that case).
  *
- * @param {{ binary: string, dest: string, tunnels: string[],
+ * `tunnels` are the tunnel specs ONLY. `auth` is separate (`user:pass`) and
+ * becomes `--auth <user:pass>` on the client line — it must NOT ride inside
+ * the tunnels array (that would pollute the register payload and put the
+ * flag in the wrong argv position).
+ *
+ * @param {{ binary: string, dest: string, tunnels: string[], auth?: string,
  *   controlUrl: string, token: string, label?: string, logPath?: string }} p
  */
 export function buildRemoteClientCommand(p) {
   const tunnels = p.tunnels.join(" ");
+  const authArg = p.auth ? ` --auth ${p.auth}` : "";
   const log = p.logPath || "/tmp/pi-chisel-client.log";
   const payload = JSON.stringify({
     event: "register",
@@ -240,7 +246,7 @@ export function buildRemoteClientCommand(p) {
     `nohup sh -c ` +
     sq(
       `(${env}; ${helper}; ` +
-        `exec ${p.binary} client ${p.dest} ${tunnels}) </dev/null >>${log} 2>&1 & echo $!`,
+        `exec ${p.binary} client${authArg} ${p.dest} ${tunnels}) </dev/null >>${log} 2>&1 & echo $!`,
     ) +
     ` >/dev/null 2>&1`
   );

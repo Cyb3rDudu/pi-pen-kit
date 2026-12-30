@@ -476,20 +476,18 @@ export default function piChiselExtension(pi: ExtensionAPI) {
         }>("info");
         // If dest matches a managed server with auth, the client must carry
         // --auth user:pass (chisel reject-tunnel auth, distinct from the
-        // control-channel token).
+        // control-channel token). Keep it SEPARATE from tunnels (passed to
+        // buildRemoteClientCommand as auth, not folded into the tunnel list).
         const serversRes = await daemonRequest<{ servers: Array<{ port: number; auth: boolean; client_auth?: string }> }>("servers").catch(() => ({ servers: [] }));
         // Destination port of the server URL, e.g. http://10.10.15.211:9999.
         const destPort = Number(/^\S+?:(\d+)(?:\/)?$/.exec(p.dest)?.[1]);
         const match = serversRes.servers.find((s) => s.port === destPort);
-        const clientArgs =
-          match && match.auth && match.client_auth
-            ? ["--auth", match.client_auth, ...p.tunnels]
-            : p.tunnels;
+        const auth = match && match.auth && match.client_auth ? match.client_auth : undefined;
         if (p.mode === "note") {
           return jsonResult(
             await daemonRequest("clients_register", {
               dest: p.dest,
-              tunnels: clientArgs,
+              tunnels: p.tunnels,
               label: p.label ?? "",
               source: "pi-note",
             }),
@@ -507,7 +505,8 @@ export default function piChiselExtension(pi: ExtensionAPI) {
             command: buildRemoteClientCommand({
               binary: p.binary ?? "chisel",
               dest: p.dest,
-              tunnels: clientArgs,
+              tunnels: p.tunnels,
+              auth,
               controlUrl: "",
               token: "",
               label: p.label,
@@ -521,12 +520,14 @@ export default function piChiselExtension(pi: ExtensionAPI) {
           command: buildRemoteClientCommand({
             binary: p.binary ?? "chisel",
             dest: p.dest,
-            tunnels: clientArgs,
+            tunnels: p.tunnels,
+            auth,
             controlUrl,
             token: info.token,
             label: p.label,
             logPath: p.log_path,
           }),
+          ...(auth ? { auth_used: auth } : {}),
           run_via: "sliver_exec / nc_exec on the box",
           note: "Run once on the box. Registration lands in chisel_tunnels within seconds; verify with probe=true.",
         });
