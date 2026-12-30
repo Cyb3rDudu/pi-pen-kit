@@ -8,6 +8,9 @@ on:
       - '**/index.test.ts'
       - '**/assets/**'
       - '**/package.json'
+      - '**/package-lock.json'
+      - 'msf-script/**'
+      - 'sliver-script/**'
       - '.github/workflows/unit-tests.yml'
   pull_request:
     branches: [main]
@@ -16,6 +19,9 @@ on:
       - '**/index.test.ts'
       - '**/assets/**'
       - '**/package.json'
+      - '**/package-lock.json'
+      - 'msf-script/**'
+      - 'sliver-script/**'
       - '.github/workflows/unit-tests.yml'
   workflow_dispatch:
 
@@ -26,14 +32,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package:
-          - pi-chisel
-          - pi-metasploit
-          - pi-netcat
-          - pi-privesc-db
-          - pi-sliver
-          - pi-vuln-research
-          - htb-embargo
+        include:
+          - package: pi-chisel
+          - package: pi-metasploit
+            lib: msf-script
+          - package: pi-netcat
+          - package: pi-privesc-db
+          - package: pi-sliver
+            lib: sliver-script
+          - package: pi-vuln-research
+          - package: htb-embargo
 
     steps:
       - name: Checkout
@@ -43,6 +51,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      # Extensions that depend on a workspace library via `file:../lib`
+      # need the library's own deps installed first — npm links the lib as a
+      # symlink and does not install its transitive deps (nice-grpc,
+      # @msgpack/msgpack), so vitest fails with Cannot find module.
+      - name: Install library deps
+        if: matrix.lib != ''
+        working-directory: ${{ matrix.lib }}
+        run: npm install
 
       - name: Install deps
         working-directory: ${{ matrix.package }}
