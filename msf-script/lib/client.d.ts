@@ -5,7 +5,7 @@
  * Mirrors the RPC method groups: auth, core, console, module, job, session, db.
  *
  * Usage:
- *   const msf = new MsfRpcClient({ host: '127.0.0.1', port: 55553, password: 'pass' });
+ *   const msf = new MsfRpcClient({ host: '127.0.0.1', port: 55553, password: process.env.MSF_PASSWORD });
  *   await msf.connect();
  *   const sessions = await msf.sessions();
  */
@@ -97,11 +97,17 @@ export declare class MsfRpcClient {
     sessionCommand(sessionId: number | string, command: string, timeoutMs?: number, pollIntervalMs?: number): Promise<string>;
     shellUpgrade(sessionId: number | string, lhost: string, lport: number): Promise<void>;
     /** Upload a file to a meterpreter session via the meterpreter upload command.
-     *  Paths are relative to the msfrpcd working directory on the server side. */
-    sessionUpload(sessionId: number | string, localPath: string, remotePath: string): Promise<void>;
+     *  Paths are relative to the msfrpcd working directory on the server side.
+     *  Reads the meterpreter output and throws on a failed transfer ('No such
+     *  file' / 'Failed' / 'not found') — meterpreter_run_single returns void and
+     *  the error otherwise only shows up in the read stream, making a failed
+     *  upload look like success. */
+    sessionUpload(sessionId: number | string, localPath: string, remotePath: string): Promise<string>;
     /** Download a file from a meterpreter session via the meterpreter download command.
      *  The file is saved relative to the msfrpcd working directory. */
-    sessionDownload(sessionId: number | string, remotePath: string, localPath: string): Promise<void>;
+    sessionDownload(sessionId: number | string, remotePath: string, localPath: string): Promise<string>;
+    /** Poll meterpreter_read until output appears or the timeout expires. */
+    readMeterpreterOutput(sessionId: number | string, timeoutMs?: number): Promise<string>;
     sessionCompatibleModules(sessionId: number | string): Promise<string[]>;
     consoleCreate(): Promise<{
         id: string;

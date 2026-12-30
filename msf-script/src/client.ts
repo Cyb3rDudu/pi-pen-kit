@@ -5,7 +5,7 @@
  * Mirrors the RPC method groups: auth, core, console, module, job, session, db.
  *
  * Usage:
- *   const msf = new MsfRpcClient({ host: '127.0.0.1', port: 55553, password: 'pass' });
+ *   const msf = new MsfRpcClient({ host: '127.0.0.1', port: 55553, password: process.env.MSF_PASSWORD });
  *   await msf.connect();
  *   const sessions = await msf.sessions();
  */
@@ -448,15 +448,49 @@ export class MsfRpcClient {
   }
 
   /** Upload a file to a meterpreter session via the meterpreter upload command.
-   *  Paths are relative to the msfrpcd working directory on the server side. */
-  async sessionUpload(sessionId: number | string, localPath: string, remotePath: string): Promise<void> {
+   *  Paths are relative to the msfrpcd working directory on the server side.
+   *  Reads the meterpreter output and throws on a failed transfer ('No such
+   *  file' / 'Failed' / 'not found') — meterpreter_run_single returns void and
+   *  the error otherwise only shows up in the read stream, making a failed
+   *  upload look like success. */
+  async sessionUpload(sessionId: number | string, localPath: string, remotePath: string): Promise<string> {
     await this.meterpreterRunSingle(Number(sessionId), `upload ${localPath} ${remotePath}`);
+    const out = await this.readMeterpreterOutput(sessionId, 8000);
+    if (/no such file|failed|not found|not a valid|error/i.test(out)) {
+      throw new Error(`meterpreter upload failed: ${out.trim() || "(empty output)"}`);
+    }
+    return out.trim();
   }
 
   /** Download a file from a meterpreter session via the meterpreter download command.
    *  The file is saved relative to the msfrpcd working directory. */
-  async sessionDownload(sessionId: number | string, remotePath: string, localPath: string): Promise<void> {
+  async sessionDownload(sessionId: number | string, remotePath: string, localPath: string): Promise<string> {
     await this.meterpreterRunSingle(Number(sessionId), `download ${remotePath} ${localPath}`);
+    const out = await this.readMeterpreterOutput(sessionId, 15000);
+    if (/no such file|failed|not found|error/i.test(out)) {
+      throw new Error(`meterpreter download failed: ${out.trim() || "(empty output)"}`);
+    }
+    return out.trim();
+  }
+
+  /** Poll meterpreter_read until output appears or the timeout expires. */
+  async readMeterpreterOutput(sessionId: number | string, timeoutMs = 8000): Promise<string> {
+    const deadline = Date.now() + timeoutMs;
+    let output = "";
+    while (Date.now() < deadline) {
+      const res = await this.meterpreterRead(Number(sessionId));
+      const data = str(res.data);
+      if (data.trim().length > 0) {
+        output += data;
+        // one more poll to catch trailing output
+        await sleep(300);
+        const res2 = await this.meterpreterRead(Number(sessionId));
+        output += str(res2.data);
+        break;
+      }
+      await sleep(400);
+    }
+    return output;
   }
 
   async sessionCompatibleModules(sessionId: number | string): Promise<string[]> {

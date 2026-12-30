@@ -731,8 +731,15 @@ export default async function piMetasploitExtension(pi: ExtensionAPI) {
     async execute(_id, p) {
       try {
         const c = await getClient();
-        await c.sessionUpload(p.session_id, p.local_path, p.remote_path);
-        return jsonResult({ result: "success", session_id: p.session_id, local_path: p.local_path, remote_path: p.remote_path });
+        const out = await c.sessionUpload(p.session_id, p.local_path, p.remote_path);
+        return jsonResult({
+          result: "success",
+          session_id: p.session_id,
+          local_path: p.local_path,
+          remote_path: p.remote_path,
+          output: out,
+          note: "verified against the meterpreter read stream; if this says success the upload did not fail — still `ls`/`cat` on the target if it matters",
+        });
       } catch (e) {
         return errorResult(e);
       }
