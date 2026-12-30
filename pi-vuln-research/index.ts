@@ -27,7 +27,13 @@ const execFileAsync = promisify(execFile);
 
 const DISABLED = !!process.env.PI_VULN_RESEARCH_DISABLE;
 const NVD_API_KEY = process.env.NVD_API_KEY?.trim() || "";
-const TOOLS_HOST = process.env.PI_VULN_TOOLS_HOST?.trim() || "";
+// Resolved at call time, not import time: the extension host may set
+// PI_VULN_TOOLS_HOST after the module is loaded, and tests need to flip it
+// per case. (Previously a module const frozen at import — tests on a machine
+// with the env set could not exercise the no-runtime path.)
+function toolsHost(): string {
+  return process.env.PI_VULN_TOOLS_HOST?.trim() || "";
+}
 const NVD_BASE = "https://services.nvd.nist.gov/rest/json/cves/2.0";
 const KEV_URL =
   "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
@@ -186,16 +192,17 @@ export async function toolRuntime(): Promise<ToolRuntime> {
       has: (tool) => hasTool(host, tool),
     };
   }
-  if (TOOLS_HOST) {
+  if (toolsHost()) {
+    const host = toolsHost();
     // Probe once; cache the verdict for the session.
-    const ok = await sshProbe(TOOLS_HOST);
-    runtimeProbe = { mode: ok ? "ssh" : "none", host: TOOLS_HOST };
+    const ok = await sshProbe(host);
+    runtimeProbe = { mode: ok ? "ssh" : "none", host };
     if (ok) {
       return {
         mode: "ssh",
-        host: TOOLS_HOST,
-        run: (argv, timeoutMs = 30_000) => runRemote(TOOLS_HOST, argv, timeoutMs),
-        has: (tool) => hasTool(TOOLS_HOST, tool),
+        host,
+        run: (argv, timeoutMs = 30_000) => runRemote(host, argv, timeoutMs),
+        has: (tool) => hasTool(host, tool),
       };
     }
   }
