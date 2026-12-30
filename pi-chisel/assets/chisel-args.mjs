@@ -250,3 +250,22 @@ export function buildRemoteClientCommand(p) {
 export function sq(s) {
   return `'${String(s).replace(/'/g, `'\\''`)}'`;
 }
+
+/**
+ * Derive the box-facing control URL from the tunnel destination.
+ *
+ * The chisel server endpoint and the control channel live on the same host
+ * (always kali), so the control URL is simply `http://<dest-host>:<port>/control`.
+ * Keeping this derivation out of daemon config is deliberate: per-engagement
+ * addresses (HTB tun0 and friends) change and must never be baked into a
+ * unit file — the `dest` the agent passes already carries the right host.
+ *
+ * @param {string} dest e.g. "http://10.10.15.211:9999" or "10.10.15.211:9999"
+ * @param {number} [port] control port advertised by the daemon (default 14442)
+ * @returns {string | undefined}
+ */
+export function deriveControlUrl(dest, port = 14442) {
+  const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)?([^/:\s]+)/i.exec(String(dest || ""));
+  if (!m) return undefined;
+  return `http://${m[1]}:${port}/control`;
+}

@@ -25,7 +25,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { createConnection } from "node:net";
 import { fileURLToPath } from "node:url";
-import { buildRemoteClientCommand, parseTunnelSpec } from "./assets/chisel-args.mjs";
+import { buildRemoteClientCommand, parseTunnelSpec, deriveControlUrl } from "./assets/chisel-args.mjs";
 
 const DISABLED = !!process.env.PI_CHISEL_DISABLE;
 
@@ -380,6 +380,12 @@ export default function piChiselExtension(pi: ExtensionAPI) {
         minItems: 1,
       }),
       mode: Type.Optional(Type.Union([Type.Literal("command"), Type.Literal("note")], { default: "command" })),
+      control_url: Type.Optional(
+        Type.String({
+          description:
+            "Override for the box-side control URL. Default: derived from the dest host (the tunnel endpoint is always kali, so the control channel lives there too). Only pass this for NAT or unusual layouts.",
+        }),
+      ),
       label: Type.Optional(Type.String({ description: "Engagement/box label" })),
       binary: Type.Optional(Type.String({ description: "chisel binary path on the box", default: "chisel" })),
       log_path: Type.Optional(Type.String({ description: "Client log path on the box", default: "/tmp/pi-chisel-client.log" })),
@@ -391,7 +397,11 @@ export default function piChiselExtension(pi: ExtensionAPI) {
             throw new Error(`invalid tunnel spec: ${spec} (want R|L:port:host:port or R:socks)`);
           }
         }
-        const info = await daemonRequest<{ control_url?: string; token?: string }>("info");
+        const info = await daemonRequest<{
+          token?: string;
+          control_bind?: string | null;
+          control_port?: number | null;
+        }>("info");
         // If dest matches a managed server with auth, the client must carry
         // --auth user:pass (chisel reject-tunnel auth, distinct from the
         // control-channel token).
@@ -413,7 +423,14 @@ export default function piChiselExtension(pi: ExtensionAPI) {
             }),
           );
         }
-        if (!info.control_url || !info.token) {
+        // Control URL: same host as the tunnel endpoint (the endpoint is
+        // always kali) unless the operator passes an explicit override
+        // (NAT / unusual layouts). Never derived from daemon-side config.
+        const controlUrl =
+          p.control_url ||
+          deriveControlUrl(p.dest, Number(info.control_port || 14442)) ||
+          "";
+        if (!info.control_bind || !controlUrl || !info.token) {
           return jsonResult({
             command: buildRemoteClientCommand({
               binary: p.binary ?? "chisel",
@@ -425,7 +442,7 @@ export default function piChiselExtension(pi: ExtensionAPI) {
               logPath: p.log_path,
             }),
             warning:
-              "daemon has no control channel (PI_CHISEL_CONTROL_BIND unset): the client will run but cannot self-register. Run chisel_connect mode=note after starting it, or bind the control channel on the daemon host.",
+              "daemon has no control channel bound: the client will run but cannot self-register. Run chisel_connect mode=note after starting it, or enable the control channel on the daemon host (PI_CHISEL_CONTROL_BIND).",
           });
         }
         return jsonResult({
@@ -433,7 +450,7 @@ export default function piChiselExtension(pi: ExtensionAPI) {
             binary: p.binary ?? "chisel",
             dest: p.dest,
             tunnels: clientArgs,
-            controlUrl: info.control_url,
+            controlUrl,
             token: info.token,
             label: p.label,
             logPath: p.log_path,
@@ -561,7 +578,8 @@ export default function piChiselExtension(pi: ExtensionAPI) {
           const info = await daemonRequest<{
             servers?: number;
             clients?: number;
-            control_url?: string;
+            control_bind?: string | null;
+            control_port?: number | null;
             state_file?: string;
           }>("info");
           ui.notify(
@@ -569,7 +587,9 @@ export default function piChiselExtension(pi: ExtensionAPI) {
               `pi-chisel: daemon reachable`,
               MANAGED_DAEMON ? `managed daemon: ${DAEMON_ADDR || SOCKET_PATH}` : `local daemon: ${SOCKET_PATH}`,
               `servers: ${info.servers ?? "?"}, clients: ${info.clients ?? "?"}`,
-              info.control_url ? `control: ${info.control_url}` : "control: <not bound (boxes cannot register)>",
+              info.control_bind
+                ? `control: listening on ${info.control_bind}:${info.control_port ?? 14442} (URL derived per chisel_connect from dest host)`
+                : "control: <not bound (boxes cannot register)>",
               info.state_file ? `state: ${info.state_file}` : "",
             ]
               .filter(Boolean)

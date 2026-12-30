@@ -6,7 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assetPath, shimDir, shimPath } from "./index";
-import { parseChiselArgs, parseTunnelSpec, buildRemoteClientCommand } from "./assets/chisel-args.mjs";
+import {
+  parseChiselArgs,
+  parseTunnelSpec,
+  buildRemoteClientCommand,
+  deriveControlUrl,
+} from "./assets/chisel-args.mjs";
 
 // ---------------------------------------------------------------------------
 // Asset path helpers (kit convention)
@@ -86,6 +91,23 @@ describe("parseTunnelSpec", () => {
 // ---------------------------------------------------------------------------
 // Remote command generation
 // ---------------------------------------------------------------------------
+
+describe("deriveControlUrl", () => {
+  it("derives from an http:// dest with port", () => {
+    expect(deriveControlUrl("http://10.10.15.211:9999", 14442)).toBe(
+      "http://10.10.15.211:14442/control",
+    );
+  });
+  it("derives from a bare host:port dest", () => {
+    expect(deriveControlUrl("10.10.15.211:9999", 14442)).toBe("http://10.10.15.211:14442/control");
+  });
+  it("derives from a hostname dest", () => {
+    expect(deriveControlUrl("kali-halo:9999")).toBe("http://kali-halo:14442/control");
+  });
+  it("returns undefined for empty input", () => {
+    expect(deriveControlUrl("", 14442)).toBeUndefined();
+  });
+});
 
 describe("buildRemoteClientCommand", () => {
   const base = {
@@ -204,7 +226,6 @@ beforeAll(async () => {
       PI_CHISEL_BIN: stub,
       PI_CHISEL_CONTROL_BIND: "127.0.0.1",
       PI_CHISEL_CONTROL_PORT: String(controlPort),
-      PI_CHISEL_CONTROL_URL: `http://127.0.0.1:${controlPort}/control`,
     },
     stdio: "ignore",
     detached: true,
@@ -244,7 +265,10 @@ describe("daemon integration", () => {
   it("info reports config", async () => {
     const res = await request("info");
     expect(res.ok).toBe(true);
-    expect(res.control_url).toContain(":24442/control");
+    expect(res.control_bind).toBe("127.0.0.1");
+    expect(res.control_port).toBe(24442);
+    // Per-engagement control URLs are derived per call, never daemon config.
+    expect(res.control_url).toBeUndefined();
   });
 
   it("starts a server via the stub binary and lists it", async () => {

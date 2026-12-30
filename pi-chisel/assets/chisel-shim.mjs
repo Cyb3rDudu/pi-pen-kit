@@ -21,7 +21,7 @@ import { request as httpRequest } from "node:http";
 import { existsSync, statSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { parseChiselArgs } from "./chisel-args.mjs";
+import { parseChiselArgs, deriveControlUrl } from "./chisel-args.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const realBin = process.env.PI_CHISEL_REAL?.trim() || findRealBin();
@@ -103,16 +103,14 @@ async function request(action, params = {}) {
   return requestOnce(action, params);
 }
 
-function controlRegister(info, parsed, pid) {
+function controlRegister(parsed, pid) {
   const envUrl = process.env.PI_CHISEL_CONTROL?.trim();
   const envToken = process.env.PI_CHISEL_TOKEN?.trim();
-  let url = envUrl || info?.control_url || "";
-  if (!url && parsed.dest) {
-    const host = String(parsed.dest).replace(/^[a-z+]+:\/\//i, "").split(":")[0];
-    const port = Number(process.env.PI_CHISEL_CONTROL_PORT || 14442);
-    if (host) url = `http://${host}:${port}/control`;
-  }
-  const token = envToken || info?.token || "";
+  // Control channel lives on the same host as the tunnel endpoint (always
+  // kali) — derive from dest, or use the explicit env override.
+  const port = Number(process.env.PI_CHISEL_CONTROL_PORT || 14442);
+  const url = envUrl || deriveControlUrl(parsed.dest, port) || "";
+  const token = envToken || "";
   if (!url || !token) return Promise.resolve({ registered: false });
   const payload = JSON.stringify({
     token,
@@ -164,9 +162,8 @@ async function main() {
     process.exit(2);
   }
 
-  let info;
   try {
-    info = await request("info");
+    await request("info");
   } catch {
     // No daemon reachable: exec the real binary in place (graceful degrade).
     const child = spawn(realBin, argv, { stdio: "inherit" });
@@ -190,7 +187,7 @@ async function main() {
   );
 
   if (parsed.mode === "client") {
-    controlRegister(info, parsed, child.pid).catch(() => {});
+    controlRegister(parsed, child.pid).catch(() => {});
   }
 
   // Block like the nc shim does, polling the daemon for the child's state so

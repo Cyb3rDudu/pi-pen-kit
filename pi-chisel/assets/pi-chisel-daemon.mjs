@@ -52,13 +52,13 @@ const STATE_FILE = join(BASE_DIR, "state.json");
 const LOG_DIR = join(BASE_DIR, "logs");
 const AUTH_DIR = join(BASE_DIR, "auth");
 
-// Control channel for boxes (remote registration). On kali-halo this is
-// bound to the tun0/LAN address; unset keeps the daemon loopback-only (dev).
+// Control channel for boxes (remote registration). The BIND address is
+// static (0.0.0.0 on kali) — per-engagement addresses (tun0!) must never
+// live in daemon config. The URL boxes are told to dial is derived per call
+// by chisel_connect from the `dest` host (same host as the tunnel endpoint:
+// the endpoint is always kali) with an optional explicit override.
 const CONTROL_BIND = process.env.PI_CHISEL_CONTROL_BIND?.trim() || "";
 const CONTROL_PORT = Number(process.env.PI_CHISEL_CONTROL_PORT || 14442);
-// What the boxes are told to call back to (may differ from bind under NAT).
-const CONTROL_URL = process.env.PI_CHISEL_CONTROL_URL?.trim() ||
-  (CONTROL_BIND ? `http://${CONTROL_BIND}:${CONTROL_PORT}/control` : "");
 
 const CHISEL_BIN =
   process.env.PI_CHISEL_BIN?.trim() ||
@@ -444,7 +444,6 @@ function serverSummary(s) {
     exit_code: s.exit_code,
     log_path: s.log_path,
     running: !s.exited_at && pidAlive(s.pid),
-    control_url: CONTROL_URL,
   };
 }
 
@@ -489,7 +488,7 @@ async function handle(req) {
         socket_path: SOCKET_PATH,
         control_bind: CONTROL_BIND || null,
         control_port: CONTROL_BIND ? CONTROL_PORT : null,
-        control_url: CONTROL_URL || null,
+        control_path: "/control",
         chisel_bin: CHISEL_BIN,
         servers: servers.size,
         clients: clients.size,

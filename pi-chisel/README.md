@@ -29,7 +29,7 @@ Three planes, mirroring the kit's existing topology:
 | Plane | Where | Transport |
 |---|---|---|
 | Extension → daemon | halo → kali-halo | SSH-forwarded loopback port → unix socket (`PI_CHISEL_DAEMON`, systemd user tunnel unit on halo, same as pi-netcat) |
-| Box → daemon (control) | box → kali-halo tun0/LAN | HTTP POST with shared token (boxes can't SSH back) |
+| Box → daemon (control) | box → kali (same host as the tunnel endpoint) | HTTP POST with shared token (boxes can't SSH back); URL derived from the `dest` host the agent passes |
 | Box → server (data) | box → kali-halo | the chisel tunnel itself |
 
 ## Components
@@ -52,12 +52,10 @@ npm install -g @jpillora/chisel          # or distro package; daemon finds it vi
 sudo mkdir -p /home/dudu/.local/share/pi-chisel
 sudo cp ../assets/pi-chisel-daemon.mjs /home/dudu/.local/share/pi-chisel/
 sudo cp ../deploy/pi-chisel.service /etc/systemd/system/
-# Control channel: the tun0/LAN address the boxes dial back to:
-sudo tee /etc/default/pi-chisel >/dev/null <<'EOF'
-PI_CHISEL_CONTROL_BIND=10.10.15.211
-PI_CHISEL_CONTROL_PORT=14442
-PI_CHISEL_CONTROL_URL=http://10.10.15.211:14442/control
-EOF
+# Control channel binds 0.0.0.0 by default (per-engagement addresses like
+# tun0 never live in config — the URL boxes dial is derived from the dest
+# host in chisel_connect). Optional overrides only:
+#   PI_CHISEL_CONTROL_PORT=14442
 sudo systemctl daemon-reload && sudo systemctl enable --now pi-chisel
 ```
 
@@ -126,7 +124,7 @@ daemon is unavailable, the shim degrades to exec'ing the real binary in place.
 | `PI_CHISEL_DIR` | State/log base dir (default `~/.local/state/pi-chisel`) |
 | `PI_CHISEL_BIN` | chisel binary the daemon spawns (default `chisel`) |
 | `PI_CHISEL_REAL` | Real binary behind the shim |
-| `PI_CHISEL_CONTROL_BIND/_PORT/_URL` | Box-facing control channel (set on the broker daemon) |
+| `PI_CHISEL_CONTROL_BIND/_PORT` | Box-facing control channel bind (default 0.0.0.0:14442 in the unit; the box-facing URL is derived per chisel_connect from the dest host, or overridden via the `control_url` tool param) |
 | `PI_CHISEL_TOKEN` / `PI_CHISEL_TOKEN_FILE` | Control token (auto-generated + persisted if unset) |
 
 ## Tests

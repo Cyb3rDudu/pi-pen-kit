@@ -3,11 +3,11 @@
 #           cp ../assets/pi-chisel-daemon.mjs /home/dudu/.local/share/pi-chisel/
 #           sudo cp pi-chisel.service /etc/systemd/system/
 #           sudo systemctl daemon-reload && sudo systemctl enable --now pi-chisel
-# Host-specific control bind (tun0/LAN address boxes dial back to) goes in
-# /etc/default/pi-chisel — keep the repo unit address-free:
-#   PI_CHISEL_CONTROL_BIND=10.10.15.211
+# Host-agnostic unit: the control channel binds 0.0.0.0 by default (boxes
+# dial the chisel endpoint host — always kali — and derive the control URL
+# from it). Per-engagement addresses (tun0!) never belong in this file.
+# Optional overrides only: /etc/default/pi-chisel
 #   PI_CHISEL_CONTROL_PORT=14442
-#   PI_CHISEL_CONTROL_URL=http://10.10.15.211:14442/control
 
 [Unit]
 Description=pi-chisel tunnel broker daemon (chisel server owner + tunnel registry)
@@ -20,6 +20,7 @@ User=dudu
 RuntimeDirectory=pi-chisel
 StateDirectory=pi-chisel
 Environment=PI_CHISEL_SOCKET=/run/pi-chisel/daemon.sock
+Environment=PI_CHISEL_CONTROL_BIND=0.0.0.0
 EnvironmentFile=-/etc/default/pi-chisel
 # Shared control token (0600, outside the repo): creates it if missing.
 ExecStartPre=+/bin/sh -c "test -f /var/lib/pi-chisel/token || (umask 077 && openssl rand -hex 16 > /var/lib/pi-chisel/token)"
