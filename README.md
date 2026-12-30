@@ -22,6 +22,10 @@
 | [`pi-sliver`](./pi-sliver/README.md) | Pi extension | [Sliver](https://sliver.sh/) C2 operator client — 25 tools for sessions, beacons, listeners, implants |
 | [`pi-metasploit`](./pi-metasploit/README.md) | Pi extension | [Metasploit](https://www.metasploit.com/) RPC operator client — 22 tools for exploits, sessions, payloads |
 | [`pi-netcat`](./pi-netcat/README.md) | Pi extension + assets | Controlled `nc` shim and daemon for agent-usable reverse-shell listeners |
+| [`pi-chisel`](./pi-chisel/README.md) | Pi extension + assets | chisel tunnel broker: daemon-owned servers, self-registering box-side clients, tunnel registry with health probes |
+| [`pi-vuln-research`](./pi-vuln-research/) | Pi extension | Structured vulnerability research: NVD/CISA-KEV lookups, PoC search via a Kali tool runtime, nmap XML → CPE |
+| [`pi-privesc-db`](./pi-privesc-db/) | Pi extension | Offline privesc knowledge lookups (GTFOBins, LOLBAS, HackTricks, …) via a local SQLite FTS5 DB |
+| [`htb-embargo`](./htb-embargo/) | Pi extension | Spoiler embargo for HTB engagements: blocks writeup-looking web searches until both flags are captured |
 | [`sliver-script`](./sliver-script/README.md) | Library | Sliver gRPC client for Node.js (fork of [sliverarmory/sliver-script](https://github.com/sliverarmory/sliver-script)) |
 | [`msf-script`](./msf-script/README.md) | Library | Metasploit RPC client for Node.js (HTTP + MessagePack) |
 

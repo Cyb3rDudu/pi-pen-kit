@@ -1,0 +1,19 @@
+#!/usr/bin/env node
+// pi-chisel: PATH-first `chisel` shim. Hands the process to the pi-chisel
+// daemon (which owns it), registers tunnels, and blocks like the real binary.
+import { spawn } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const child = spawn(process.execPath, [join(here, "chisel-shim.mjs"), ...process.argv.slice(2)], {
+  stdio: "inherit",
+});
+child.on("exit", (code, sig) => {
+  if (sig) process.exit(128);
+  process.exit(code ?? 1);
+});
+child.on("error", (e) => {
+  console.error(`pi-chisel shim: ${e?.message || e} (is node installed?)`);
+  process.exit(127);
+});
