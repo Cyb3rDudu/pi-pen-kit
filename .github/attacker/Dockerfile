@@ -5,7 +5,7 @@
 #   2. Install Pi, npm install the extension
 #   3. Final image with everything wired up
 
-FROM node:22-slim AS base
+FROM node:24-slim AS base
 
 RUN apt-get update -qq && apt-get install -y -qq \
     curl wget git jq unzip build-essential netcat-openbsd \
@@ -22,8 +22,13 @@ RUN wget -q "https://github.com/BishopFox/sliver/releases/download/${SLIVER_VERS
 RUN npm install -g @earendil-works/pi-coding-agent && pi --version
 
 # --- Extension source ---
+# pi-sliver depends on sliver-script via file:../sliver-script — copy the
+# library alongside so the link resolves and its own deps get installed.
 WORKDIR /opt/pi-pen-kit
+COPY sliver-script/ ./sliver-script/
 COPY pi-sliver/ ./pi-sliver/
+WORKDIR /opt/pi-pen-kit/sliver-script
+RUN npm install
 WORKDIR /opt/pi-pen-kit/pi-sliver
 RUN npm install
 WORKDIR /opt/pi-pen-kit

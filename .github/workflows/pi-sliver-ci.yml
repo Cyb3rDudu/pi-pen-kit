@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - 'pi-sliver/**'
+      - 'sliver-script/**'
       - '.github/**'
   pull_request:
     branches: [main]
     paths:
       - 'pi-sliver/**'
+      - 'sliver-script/**'
       - '.github/**'
   workflow_dispatch:
 
