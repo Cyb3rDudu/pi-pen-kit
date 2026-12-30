@@ -371,6 +371,44 @@ describe("daemon integration", () => {
     const res = await request("probe", { port: 39999, timeout_ms: 300 });
     expect(res.ok).toBe(true);
     expect(res.alive).toBe(false);
+    expect(res.verdict).toBe("refused");
+  });
+
+  it("probe distinguishes listening (silent service) from refused", async () => {
+    // A local TCP listener that accepts but sends nothing: chisel-like.
+    const { createServer } = await import("node:net");
+    const srv = createServer(() => {
+      // accept the connection, never write
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+    const port = (srv.address() as { port: number }).port;
+    try {
+      const res = await request("probe", { port, timeout_ms: 300 });
+      expect(res.ok).toBe(true);
+      expect(res.alive).toBe(true); // local listener accepted
+      expect(res.verdict).toBe("listening"); // no bytes -> not responsive
+      expect(res.bytes_received).toBe(0);
+    } finally {
+      srv.close();
+    }
+  });
+
+  it("probe reports responsive when the service answers", async () => {
+    const { createServer } = await import("node:net");
+    const srv = createServer((sock) => {
+      sock.write(Buffer.from([0x30, 0x0c])); // fake LDAP-ish banner
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+    const port = (srv.address() as { port: number }).port;
+    try {
+      const res = await request("probe", { port, timeout_ms: 500 });
+      expect(res.ok).toBe(true);
+      expect(res.alive).toBe(true);
+      expect(res.verdict).toBe("responsive");
+      expect(res.bytes_received).toBeGreaterThanOrEqual(1);
+    } finally {
+      srv.close();
+    }
   });
 
   it("close_client marks exited", async () => {

@@ -519,22 +519,62 @@ function serverSummary(s) {
   };
 }
 
-function tcpProbe(port, timeoutMs = 800) {
+/**
+ * Probe a local tunnel port on the daemon host.
+ *
+ * A bare TCP connect is a weak signal for a chisel listener: the chisel
+ * tunnel accepts the local connect immediately and only THEN dials the far
+ * side, so `connect` succeeding does not mean the remote service answered.
+ * If the remote service sends no banner (SMB/445, LDAPS/636) nothing comes
+ * back — but that is NOT "dead". Distinguish:
+ *   refused     - local connect failed (no listener / chisel down)
+ *   listening   - local connect ok, no bytes came back within the window
+ *                 (chisel accepted; far side silent or slow — do NOT read
+ *                  this as failure)
+ *   responsive  - local connect ok AND bytes arrived (service spoke)
+ *
+ * Optional `send` writes a probe payload first (e.g. an LDAP/SMB initiate)
+ * so a service that only answers a request becomes observable.
+ * `alive` is kept for backward compat: true on listening|responsive.
+ */
+function tcpProbe(port, { timeoutMs = 800, send, expectBytes = 1 } = {}) {
   return new Promise((resolve) => {
-    const sock = createConnection({ host: "127.0.0.1", port });
-    const timer = setTimeout(() => {
-      sock.destroy();
-      resolve(false);
+    let settled = false;
+    let received = 0;
+    let sock;
+    let timer;
+    const finish = (verdict, extra = {}) => {
+      if (settled) return;
+      settled = true;
+      if (sock) sock.destroy();
+      if (timer) clearTimeout(timer);
+      resolve({ verdict, alive: verdict === "listening" || verdict === "responsive", bytes_received: received, ...extra });
+    };
+    sock = createConnection({ host: "127.0.0.1", port });
+    timer = setTimeout(() => {
+      // Only reached before connect -> local connect did not complete in time.
+      finish("refused");
     }, timeoutMs);
     sock.on("connect", () => {
       clearTimeout(timer);
-      sock.destroy();
-      resolve(true);
+      if (send) {
+        try {
+          sock.write(send);
+        } catch {
+          // write failure is handled by the socket error/close handlers
+        }
+      }
+      // Local connect succeeded: chisel accepted. Wait the window for response
+      // bytes; no bytes -> listening (NOT dead).
+      timer = setTimeout(() => finish("listening"), timeoutMs);
+      sock.on("data", (chunk) => {
+        received += chunk.length;
+        if (received >= expectBytes) finish("responsive");
+      });
+      sock.on("close", () => finish(received >= expectBytes ? "responsive" : "listening"));
+      sock.on("error", () => finish(received >= expectBytes ? "responsive" : "listening"));
     });
-    sock.on("error", () => {
-      clearTimeout(timer);
-      resolve(false);
-    });
+    sock.on("error", () => finish("refused"));
   });
 }
 
@@ -725,7 +765,16 @@ async function handle(req) {
         for (const spec of c.tunnels || []) {
           const port = parseTunnelPort(spec);
           const probed = port && req.probe === true ? await tcpProbe(port) : undefined;
-          tunnels.push({ spec, local_port: port, alive: probed });
+          // alive = local listener accepted the connect (or the service
+          // answered); verdict distinguishes listening vs responsive so a
+          // silent service (SMB/LDAPS) is not read as dead.
+          tunnels.push({
+            spec,
+            local_port: port,
+            alive: probed ? probed.alive : undefined,
+            verdict: probed ? probed.verdict : undefined,
+            bytes_received: probed ? probed.bytes_received : undefined,
+          });
         }
         rows.push({ ...clientSummary(c), tunnels });
       }
@@ -736,7 +785,13 @@ async function handle(req) {
       if (!Number.isInteger(port) || port < 1 || port > 65535) {
         throw new Error(`invalid port: ${req.port}`);
       }
-      return { ok: true, port, alive: await tcpProbe(port, req.timeout_ms || 800) };
+      const send = typeof req.send === "string" ? Buffer.from(req.send, "base64") : undefined;
+      const res = await tcpProbe(port, {
+        timeoutMs: req.timeout_ms || 800,
+        send,
+        expectBytes: req.expect_bytes || 1,
+      });
+      return { ok: true, port, ...res };
     }
     case "close_client": {
       const rec = clients.get(String(req.client_id));

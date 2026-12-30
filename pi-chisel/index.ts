@@ -571,14 +571,24 @@ export default function piChiselExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "chisel_probe",
     label: "Chisel: probe tunnel port",
-    description: "TCP-connect a local tunnel port on the daemon host (e.g. 3891) to verify the tunnel carries through to the target service.",
+    description:
+      "Probe a local tunnel port on the daemon host. IMPORTANT: a bare TCP connect is weak for a chisel listener — chisel accepts the local connect immediately and only then dials the far side, so a silent service (SMB/LDAPS send no banner) yields 'listening', NOT dead. verdict distinguishes: refused (no listener/chisel down), listening (local connect ok, no bytes — service silent/slow, tunnel likely fine), responsive (bytes came back). alive=true on listening|responsive. Optional send (base64 payload) writes a probe request first so a request-response service becomes responsive.",
     parameters: Type.Object({
       port: Type.Number({ description: "Local port on the operator host, e.g. R:3891", minimum: 1, maximum: 65535 }),
-      timeout_ms: Type.Optional(Type.Number({ description: "Connect timeout", default: 800, minimum: 50 })),
+      timeout_ms: Type.Optional(Type.Number({ description: "Connect/read timeout", default: 800, minimum: 50 })),
+      send: Type.Optional(Type.String({ description: "Optional base64 probe payload to write after connect (e.g. an LDAP/SMB initiate)" })),
+      expect_bytes: Type.Optional(Type.Number({ description: "Bytes of response needed to count the service as responsive", default: 1, minimum: 1 })),
     }),
     async execute(_id, p) {
       try {
-        return jsonResult(await daemonRequest("probe", { port: p.port, timeout_ms: p.timeout_ms ?? 800 }));
+        return jsonResult(
+          await daemonRequest("probe", {
+            port: p.port,
+            timeout_ms: p.timeout_ms ?? 800,
+            ...(p.send ? { send: p.send } : {}),
+            ...(p.expect_bytes ? { expect_bytes: p.expect_bytes } : {}),
+          }),
+        );
       } catch (e) {
         return errorResult(e);
       }
