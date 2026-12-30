@@ -165,6 +165,92 @@ export function sessionSummary(id: string, s: SessionInfo): string {
   return `[#${id}] ${str(s.type)} — ${str(s.info) || str(s.desc)} (${str(s.platform)}/${str(s.arch)}) from ${str(s.target_host) || str(s.session_host)}`;
 }
 
+/**
+ * Soft pre-command guard for msf_session_command on a meterpreter session.
+ *
+ * Meterpreter interprets its own verb set (sysinfo, getuid, ps, shell,
+ * execute, …), not a POSIX shell. A shell-shaped command sent to it does not
+ * fail cleanly: `run /bin/sh -c …` makes meterpreter parse the ELF as an ERB
+ * resource and dump binary garbage into the session. This returns an advisory
+ * string (the caller prepends it; the command is still forwarded — `run` is a
+ * legal alias for `execute`, so a hard block would break real calls).
+ *
+ * Returns null when the command is not obviously shell-shaped / is one of the
+ * correct forms (`execute -f <prog> -a "<args>"`, meterpreter built-ins).
+ */
+export function meterpreterCommandHint(sessionType: string | undefined | null, command: string): string | null {
+  if (String(sessionType).toLowerCase() !== "meterpreter") return null;
+  const cmd = command.trim();
+  if (!cmd) return null;
+  const first = cmd.split(/\s+/)[0]?.toLowerCase() ?? "";
+
+  // Correct meterpreter forms never trigger: `execute -f <prog> [-a "…"]`
+  // (includes `execute -f /bin/sh -a "-c …"`), bare `shell`, built-ins.
+  if (first === "execute") return null;
+  if (first === "shell") return null;
+
+  // The exact fire-up: `run /bin/sh …` / `run /bin/bash -c …` — `run` is a
+  // msfconsole command and meterpreter treats the path as an ERB resource.
+  if (/^run\s+\/bin\/(ba)?sh\b/i.test(cmd)) {
+    return (
+      "Advisory: `run /bin/sh …` in a meterpreter session does NOT execute the shell — " +
+      "meterpreter loads it as an ERB resource and dumps the ELF as garbage. " +
+      "Binary → msf_session_upload; run a program → `execute -f <prog> -a \"<args>\"` " +
+      "(returns 'Process N created'); read its output → `execute … -x` then read_file / " +
+      "msf_session_download (never one-shot stdout). Or send `shell` first."
+    );
+  }
+  // Shell-shaped constructs meterpreter's parser mangles.
+  if (
+    /command -v|\|\||&&|2>&1|\$\(|`|\s-c\s|\b(ba)?sh\s+-c\b/.test(cmd) ||
+    /(?:^|[\s;|])(?:>|>>)\s*\S/.test(cmd)
+  ) {
+    return (
+      "Advisory: this looks POSIX-shell shaped, but the session is meterpreter. " +
+      "Correct forms: run a program with `execute -f <prog> -a \"<args>\"` (output via " +
+      "`execute … -x` then read_file / msf_session_download), upload a binary with " +
+      "msf_session_upload, or send `shell` to switch to a shell session."
+    );
+  }
+  return null;
+}
+
+/**
+ * Response-side detector — the hard guarantee.
+ *
+ * The real leak is not the command guessing game but that a bad call's
+ * response (ELFs parsed as ERB, 'Unknown command', parse errors) is passed
+ * through as if it were output. These strings appear only on the
+ * wrong-path fire-up; catching them turns a 380 KB garbage dump into a
+ * structured error.
+ */
+export function meterpreterGarbageDetect(output: string): string | null {
+  const o = String(output ?? "");
+  if (/for ERB directives/i.test(o) || /resource \(/i.test(o)) {
+    return (
+      "Meterpreter parsed the target as an ERB resource (mix-up: a shell/POSIX " +
+      "command was sent to a meterpreter session, likely `run /bin/sh …`). " +
+      "Correct forms: run a program → `execute -f <prog> -a \"<args>\"`; binary → " +
+      "msf_session_upload; output → `execute … -x` then read_file / msf_session_download; " +
+      "or send `shell` first; or select the right session."
+    );
+  }
+  if (/Unknown command:/i.test(o)) {
+    return (
+      "Meterpreter did not recognize the command (likely a POSIX-shell verb sent to a " +
+      "meterpreter session). Use meterpreter verbs: sysinfo, ps, getuid, shell, " +
+      "execute -f <prog> -a \"<args>\"."
+    );
+  }
+  if (/Parse error: Unmatched quote/i.test(o)) {
+    return (
+      "Meterpreter parse error: the command's shell quoting was not understood (it is not " +
+      "a POSIX shell). Use `execute -f <prog> -a \"<args>\"` or send `shell` first."
+    );
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Extension factory
 // ---------------------------------------------------------------------------
@@ -180,7 +266,9 @@ export default async function piMetasploitExtension(pi: ExtensionAPI) {
   pi.on("session_shutdown", async () => {
     try {
       await client?.disconnect();
-    } catch {}
+    } catch {
+      // disconnect on shutdown is best-effort
+    }
     client = undefined;
   });
 
@@ -558,8 +646,28 @@ export default async function piMetasploitExtension(pi: ExtensionAPI) {
     async execute(_id, p) {
       try {
         const c = await getClient();
+        const sessions = await c.sessionList();
+        const info = sessions[String(p.session_id)];
+        const preHint = info ? meterpreterCommandHint(info.type, p.command) : null;
         const output = await c.sessionCommand(p.session_id, p.command, (p.timeout ?? 15) * 1000);
-        return textResult(output, { session_id: p.session_id, command: p.command });
+        // Response-side detector: the hard guarantee. Wrong-path output (ERB
+        // dump, parse errors) is turned into a structured error instead of
+        // being passed through as a success.
+        const garbage = meterpreterGarbageDetect(output);
+        if (garbage) {
+          return textResult(garbage, {
+            session_id: p.session_id,
+            session_type: info?.type,
+            command: p.command,
+            blocked: true,
+          });
+        }
+        const text = preHint ? `${preHint}\n\n${output}` : output;
+        return textResult(text, {
+          session_id: p.session_id,
+          command: p.command,
+          ...(preHint ? { advisory: preHint } : {}),
+        });
       } catch (e) {
         return errorResult(e);
       }
