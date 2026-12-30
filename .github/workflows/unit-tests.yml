@@ -50,7 +50,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       # Extensions that depend on a workspace library via `file:../lib`
       # need the library's own deps installed first — npm links the lib as a
